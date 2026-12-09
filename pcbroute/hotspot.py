@@ -775,6 +775,8 @@ def merge(res, inv, b2):
     out['rejoined'] = sorted(set(res.get('rejoined', [])) | set(b2.get('rejoined', [])))
     pairs = [list(p) for p in res.get('pairs', []) if not set(p) & inv]
     out['pairs'] = pairs + [list(p) for p in b2.get('pairs', []) if list(p) not in pairs]
+    cr = [list(p) for p in res.get('pairs_crossover', []) if not set(p) & inv]
+    out['pairs_crossover'] = cr + [list(p) for p in b2.get('pairs_crossover', []) if list(p) not in cr]
     out['pairs_failed'] = [f for f in res.get('pairs_failed', []) if not set(f['pair']) & inv] + list(b2.get('pairs_failed', []))
     return out
 

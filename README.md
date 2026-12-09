@@ -381,8 +381,9 @@ For every stage:
    as one wide track along its centreline from a breakout point near each end. It is then split into
    the P and N tracks at the netclass `diff_pair_width` / `diff_pair_gap`, with a via pair side by
    side at each layer change. The short fan-in from each pad to its track goes with the other nets.
-   A pair that has no room, or whose P and N would swap sides between the ends, falls back to two
-   separate nets, and the log says why.
+   A pair whose P and N swap sides between the ends gets a via crossover with `pair_crossover: true`
+   (one via per net at a layer change, or N dives under P). A pair that has no room, or that swaps
+   sides without that key, falls back to two separate nets, and the log and `report.md` say why.
 5. **Route** with negotiated congestion (PathFinder) on a 0.05 mm grid. The clearance fields come
    from the project rules: netclass clearances, hole clearance, hole to hole and edge clearance.
    A pad with its own clearance (set on the pad or its footprint in KiCad) keeps the larger of that

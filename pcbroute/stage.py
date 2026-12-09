@@ -355,7 +355,7 @@ class Ctx:
         self.via_keepout(stage.get('via_keepout', []))
         self.plan_escapes()
         self.plan_fanout()
-        self.pair_terms = {}; self.pairs_done = []; self.pairs_failed = []
+        self.pair_terms = {}; self.pairs_done = []; self.pairs_failed = []; self.pairs_crossover = []
         if stage.get('pairs'):
             from .pairs import plan_pairs
             plan_pairs(self, log)
@@ -1812,7 +1812,7 @@ def result(ctx, init, seed, lg=None):
             'rip_stage_nets': ctx.st.get('rip_stage_nets', True), 'auto_rip': ctx.st.get('auto_rip', []),
             'moves': ctx.st.get('auto_moves', []), 'lock': ctx.st.get('lock', True),
             'hot': getattr(ctx, 'hot', []), 'escalations': getattr(r, 'escalations', 0),
-            'pairs': ctx.pairs_done, 'pairs_failed': ctx.pairs_failed}
+            'pairs': ctx.pairs_done, 'pairs_failed': ctx.pairs_failed, 'pairs_crossover': ctx.pairs_crossover}
 
 
 def score(res):

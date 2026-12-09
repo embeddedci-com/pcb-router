@@ -82,6 +82,7 @@ pins, and which layers the bus may use.
 | `series_refs` | `^(R\|FB\|L)\d` | 2-pin series parts a bus may pass through (both nets count as the bus) |
 | `connector_refs` | `^(J\|P\|CN\|TP\|X)\d` | connectors and test points: their pins get reserved escapes |
 | `passive_refs` | `^(R\|C\|L\|FB\|D\|LED\|TP)\d` | parts that are never the end of a bus (`detect`, `plan`) |
+| `pair_crossover` | `false` | `true`: a differential pair whose P and N swap sides between the ends is routed together with a via crossover (at a layer change of the pair: one via per net; without one, N dives under P with two vias), instead of as two single nets. `report.md` lists these pairs. Also a stage key |
 | `pair_suffixes` | `[["_P", "_N"], ["+", "-"], ["_P_C", "_N_C"]]` | name endings of differential pairs for `pairs: "auto"` (`_P_C`/`_N_C`: a lane after its AC coupling caps) |
 | `cleanup` | `{"duplicate_vias": true}` | fixes to the working copy of the input board before routing: `duplicate_vias` drops a via closer than the board's hole-to-hole minimum to another via of its net (left by an earlier tool), keeping the one with tracks, else the first; two that both have tracks stay and are reported. What it dropped is in `report.md`. The input board is never written; when nothing is dropped the run works on the input board itself |
 | `zones` | none | copper zones added to a working copy of the board before routing (power islands, plane extensions); see [Zones](#zones) |
@@ -387,6 +388,7 @@ Buses, fan-out entries and `finish` accept these. Their defaults are usually rig
 | `pairs` | `"auto"` (nets `X_P`/`X_N` or `X+`/`X-`) or `[[P, N], ...]`: route each pair together, at the netclass `diff_pair_width` / `diff_pair_gap`, with via pairs. Needs two pads per net; anything else is routed as two nets |
 | `pair_width`, `pair_gap` | override the netclass pair width and gap |
 | `pair_breakout` | 3.0: how far from the pads (mm) the pair may start |
+| `pair_crossover` | the top-level key for this stage: a pair whose P and N swap sides gets a via crossover |
 | `stall` | 20: passes without a better result before the stage escalates |
 | `escalate` | `{"vias": true, "layers": true, "keep_novia": [regex]}`: on a stall, nets still fighting may use vias / every signal layer. `false` turns escalation off |
 | `solved_grace` | 15: once one scenario solves the stage, the others get this many more passes, then stop |
