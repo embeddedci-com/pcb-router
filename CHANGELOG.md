@@ -6,6 +6,9 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 
 ## Unreleased
 
+- `pair_crossover`: when no crossover fits, the reason names each form that was tried (`at a layer change: ...;
+  N dive: ...`). Only the last attempt's reason was given, which hid why the layer change did not work.
+
 ## 0.1.0
 
 The first release that is not an alpha. Breaking `route.json` changes before 1.0 are still possible; `pcb-router check` names them.
