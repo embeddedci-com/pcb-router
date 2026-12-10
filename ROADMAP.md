@@ -1,6 +1,6 @@
 # Roadmap
 
-Where pcb-router is going after the 0.1 alpha. Not a promise of dates; issues and pull requests that move
+Where pcb-router is going after 0.1. Not a promise of dates; issues and pull requests that move
 any of this are welcome. What already works is in the [README](README.md); what changed is in the
 [CHANGELOG](CHANGELOG.md).
 

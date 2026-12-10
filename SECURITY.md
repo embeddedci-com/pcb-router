@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-pcb-router is in alpha. Only the latest release gets fixes.
+pcb-router is before 1.0. Only the latest release gets fixes.
 
 ## Reporting a vulnerability
 

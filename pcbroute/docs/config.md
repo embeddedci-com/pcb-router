@@ -45,7 +45,7 @@ pins, and which layers the bus may use.
 
 | key | default | meaning |
 |---|---|---|
-| `version` | 1 | the route.json format the file is written for; `plan` writes it. A pcb-router that doesn't know the version refuses the file instead of misreading it. Alpha releases may still change keys: `check` names unknown ones |
+| `version` | 1 | the route.json format the file is written for; `plan` writes it. A pcb-router that doesn't know the version refuses the file instead of misreading it. Releases before 1.0 may still change keys: `check` names unknown ones |
 | `board`, `project`, `out` | project next to the board, `route-out` | input board (never written), its `.kicad_pro` (design rules), output folder; relative to the config |
 | `layers` | outer layers | `{"signal": [...], "bus": [...]}`: the layers anything may be routed on, top to bottom, and the ones buses prefer. Plane layers are left out |
 | `via` | `[0.35, 0.2]` | via diameter and drill, mm |
