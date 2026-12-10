@@ -134,6 +134,20 @@ def test_crossing_pair_routes_with_a_via_crossover(tmp_path, far_layer):
         assert net_gap(terms, res['segs'].get(n, []), res['vias'].get(n, []), [s for s in res['stubs'] if s['net'] == n], 0.05) is None, n
 
 
+
+def test_a_crossover_that_does_not_fit_says_why_for_each_form(tmp_path, monkeypatch):
+    # no via fits anywhere: the layer change and the dive both fail, and the reason names both (the last one alone
+    # hid why the layer change did not work)
+    from pcbroute.model import Model
+    from pcbroute.stage import run_scenario
+    monkeypatch.setattr(Model, 'via_ok', lambda self, x, y, net: False)
+    cfg, st = _crossing(tmp_path, 'B.Cu')
+    res = run_scenario(cfg, dict(st, pair_crossover=True, init=['keep'], seeds=[1], iters=5), [], 'keep', 1)
+    why = [f['why'] for f in res['pairs_failed'] if f['pair'] == ['D_P', 'D_N']]
+    assert why and why[0].startswith('P and N swap sides between the ends, no room for a via crossover (')
+    assert 'at a layer change: ' in why[0] and 'N dive: ' in why[0], why[0]
+
+
 def test_report_lists_pairs_with_a_crossover():
     from pcbroute.__main__ import pairs_md
     rep = {'stages': [{'stage': 'local', 'pairs_failed': [{'pair': ['/L_P', '/L_N'], 'why': 'P and N swap sides between the ends'}]},

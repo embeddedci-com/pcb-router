@@ -426,20 +426,26 @@ def _one(ctx, P, N):
         if usev:
             cand += [(None, (k, Ld)) for k in range(len(runs)) for Ld in lay if Ld != runs[k][0]]
         why = 'no layer change and no vias' if not cand else None
+        whys = {}                       # per form, the first reason it failed: the last one alone hid the layer change's
         for c, dive in cand:
             for h in (h0, 1.5 * h0, 2 * h0, 3 * h0):
                 got = build(c, h, dive)
                 if isinstance(got, str):
                     why = got
-                    continue
-                outP, outN, vP, vN = got
-                tP, tN = tracks(outP, vP), tracks(outN, vN)
-                why = check(tP, tN, vP, vN, True)
+                else:
+                    outP, outN, vP, vN = got
+                    tP, tN = tracks(outP, vP), tracks(outN, vN)
+                    why = check(tP, tN, vP, vN, True)
                 if why is None:
                     break
+                form = 'at a layer change' if dive is None else 'N dive'
+                if whys.get(form, 'no straight run for the crossover') == 'no straight run for the crossover':
+                    whys[form] = why        # the first reason per form, past runs too short to try
             if why is None:
                 break
         if why is not None:
+            if whys:
+                why = '; '.join('%s: %s' % kv for kv in whys.items())
             return 'P and N swap sides between the ends, no room for a via crossover (%s)' % why
     else:
         outP, outN, vP, vN = build(None, 0)
