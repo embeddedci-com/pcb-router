@@ -6,6 +6,14 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 
 ## Unreleased
 
+- Fixed: rule areas drawn inside a footprint (the no-via area of a Tag-Connect or a connector's keep-out) were not
+  read, only those drawn on the board, so the stages placed vias in them and KiCad's DRC reported
+  `items_not_allowed`. The board reader now takes footprint rule areas too, and so do `viaspot`, `near` and
+  the layout facts (layout rules). Footprint copper zones are still left out, as before.
+- Fixed: a via could touch a no-via rule area as long as its centre stayed out: the router's no-via mask was
+  the area itself, while KiCad's DRC reports any via that overlaps it. The mask now grows by a via radius, so a
+  via on a pad at the area's edge (a Tag-Connect footprint's area runs through its pad centres) is refused.
+
 ## 0.1.0a2
 
 - Supplies routed as tracks (a power net by name with no zone anywhere, such as a `+1V2` from an LDO to its

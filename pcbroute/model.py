@@ -148,7 +148,13 @@ class Model:
                     for L in z['layers']:
                         self.add_shape(L, {'k': 'poly', 'pts': pts, 'net': '__keepout__', 'ref': 'keepout'})
                 if z['novias']:
-                    self.novia |= self.inside(pts)
+                    # KiCad flags a via that touches the area, not only one centred in it: grow the area by a via radius
+                    P = np.asarray(pts, np.float64).reshape(-1, 2); r = self.via_dia / 2 + self.M
+                    jj = np.nonzero((self.ys >= P[:, 1].min() - r) & (self.ys <= P[:, 1].max() + r))[0]
+                    ii = np.nonzero((self.xs >= P[:, 0].min() - r) & (self.xs <= P[:, 0].max() + r))[0]
+                    if len(jj) and len(ii):
+                        d = _polydist_grid(np.ascontiguousarray(self.xs[ii]), np.ascontiguousarray(self.ys[jj]), P)
+                        self.novia[jj[0]:jj[-1] + 1, ii[0]:ii[-1] + 1] |= d < r
         # distance to the board outline (inside the board only)
         ins = np.zeros((self.NYF, self.NXF), bool)
         for pts in board['outline']:
