@@ -1,6 +1,6 @@
 {
   "name": "pcb-router",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "An agent-driven layout loop for KiCad boards: Claude writes the route.json with you, runs pcb-router (BGA escapes, a bus between two BGAs with FPGA pin swaps, plane vias, finish rounds), reads why nets are open, changes the config or a copy of the board, and reruns, with every change checked by KiCad's DRC. Needs KiCad 10.",
   "author": {
     "name": "EmbeddedCI",

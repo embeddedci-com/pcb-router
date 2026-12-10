@@ -155,8 +155,12 @@ def main():
         bb = c.BBox()
         return c, [T(bb.GetLeft()), T(bb.GetTop()), T(bb.GetRight()), T(bb.GetBottom())]
 
+    def all_zones():
+        """the board's zones and the rule areas drawn inside footprints (not in b.Zones())"""
+        return list(b.Zones()) + [z for f in b.Footprints() for z in f.Zones() if z.GetIsRuleArea()]
+
     def rule_areas():
-        for z in b.Zones():
+        for z in all_zones():
             if z.GetIsRuleArea():
                 bb = z.GetBoundingBox()
                 yield z, [T(bb.GetLeft()), T(bb.GetTop()), T(bb.GetRight()), T(bb.GetBottom())]
@@ -309,7 +313,7 @@ def main():
                                      'side': 'B' if f.IsFlipped() else 'F', 'at': [round(T(pos.x), 3), round(T(pos.y), 3)],
                                      'rot': f.GetOrientationDegrees(), 'courtyard': [round(v, 3) for v in bb],
                                      'locked': f.IsLocked()})
-        for z in b.Zones():
+        for z in all_zones():
             zb = z.GetBoundingBox()
             bb = [T(zb.GetLeft()), T(zb.GetTop()), T(zb.GetRight()), T(zb.GetBottom())]
             if not boxes_meet(bb, box):
@@ -532,7 +536,7 @@ def main():
                     s_['kind'] = 'board'
                     silk.append(s_)
         zones, areas = [], []
-        for z in b.Zones():
+        for z in all_zones():
             layers = [b.GetLayerName(L) for L in z.GetLayerSet().Seq() if b.GetLayerName(L) in cu]
             if z.GetIsRuleArea():
                 areas.append({'name': z.GetZoneName(), 'layers': layers, 'pts': rings(z.Outline()),

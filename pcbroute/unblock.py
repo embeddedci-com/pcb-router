@@ -384,7 +384,7 @@ def json_board(cfg, prev, st):
 def unblock(cfg, st, prev, rounds=4, lg=log):
     """returns (stage with auto_rip / auto_moves, nets still failing alone)"""
     st = dict(st); st.setdefault('auto_rip', []); st.setdefault('auto_moves', [])
-    bad = []; unlocked = 0
+    bad = []; rails = []; unlocked = 0
     no_blocker = set()      # nets named_blocker found no single blocker for: not searched again (up to blocker_trials contexts each)
     seen_state = None
     for k in range(rounds):
@@ -400,6 +400,15 @@ def unblock(cfg, st, prev, rounds=4, lg=log):
                 lg('unblock: every net routes alone now')
             return st, []
         lg('unblock round %d: %d nets cannot route even alone: %s' % (k, len(bad), [n.split('/')[-1] for n in bad]))
+        # a supply routed as a track (no zone to land on) gives way: nothing is ripped or moved for it. On a test
+        # board a 6-pad rail around a QFN had signals ripped for it 9 times, never routed, and cost 3 signals
+        from .nets import is_track_rail
+        rails = [n for n in bad if is_track_rail(n)]
+        if rails:
+            lg('  nothing ripped for %s (supplies routed as tracks give way to the signals)' % ', '.join(n.split('/')[-1] for n in rails))
+            bad = [n for n in bad if n not in rails]
+            if not bad:
+                return st, rails
         # 1. loose copper of other nets
         rx = Ctx(cfg, st, prev, relax='copper'); prep(rx); soft_costs(rx)
         items = []; why = []
@@ -507,7 +516,7 @@ def unblock(cfg, st, prev, rounds=4, lg=log):
                 st['nets'] = sel
                 continue
         break
-    return st, bad
+    return st, bad + rails
 
 
 def pair_mate(n, ctx, cfg):

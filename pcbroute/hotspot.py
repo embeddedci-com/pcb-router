@@ -107,7 +107,9 @@ def _cost(bl, fn_bus):
 
 def analyze(cfg, st, prev, res, lg=log):
     """the map: one record per failed signal net, clustered into hotspots"""
-    failed = [n for n in res.get('failed', []) if not power_net(n)]
+    from .nets import is_track_rail
+    # a supply routed as a track gives way: no signal is ripped for it
+    failed = [n for n in res.get('failed', []) if not power_net(n) and not is_track_rail(n)]
     out = {'nets': [], 'hotspots': []}
     ppads = power_pads_left(cfg, st, prev, res) if st.get('fanout') else {}
     if not failed and not ppads:

@@ -3,7 +3,7 @@
   "name": "io.github.embeddedci-com/pcb-router",
   "title": "pcb-router",
   "description": "Agent-driven layout loop for KiCad: BGA escapes, FPGA pin swaps, buses, checked by KiCad DRC.",
-  "version": "0.1.0a1",
+  "version": "0.1.0a2",
   "websiteUrl": "https://github.com/embeddedci-com/pcb-router",
   "repository": {
     "url": "https://github.com/embeddedci-com/pcb-router",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "pcb-router",
-      "version": "0.1.0a1",
+      "version": "0.1.0a2",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

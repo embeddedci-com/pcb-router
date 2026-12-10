@@ -8,7 +8,7 @@ rem stdout is the MCP stream: everything else goes to stderr.
 rem SPEC is one exact pcb-router release per plugin release (bumped with scripts/pcb-router-mcp and
 rem .claude-plugin/plugin.json). The private uv is one pinned uv release, checked against its SHA-256.
 setlocal
-set "SPEC=pcb-router==0.1.0a1"
+set "SPEC=pcb-router==0.1.0a2"
 set "UV_VERSION=0.13.6"
 
 rem The uv installer's folder may be missing from the PATH of an app started before uv was installed.

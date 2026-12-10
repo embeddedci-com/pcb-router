@@ -59,6 +59,13 @@ def is_supply(n):
     return is_power(n) or any(re.search(p, n) for p in POWER)
 
 
+def is_track_rail(n):
+    """a supply routed as a track only because it has no zone (not one the config names in `signal_nets`): it gives
+    way to the signals. Unblock and the hotspot rounds never rip a signal for it, and in the finish rounds it is
+    routed after the signals, only through free room"""
+    return n in _tracks and not any(re.search(p, n) for p in _signal) and not is_power(n)
+
+
 def is_power(n):
     if not n or n.startswith('unconnected') or n.startswith('__'):
         return True

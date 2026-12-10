@@ -473,6 +473,12 @@ class Ctx:
             return hh if a == b else max(hh, m.via_dia + max(m.R.clearance(a), m.R.clearance(b)))
         todo = [(n, False) for n in self.pending_nets()] + \
                [(n, True) for n in self.nets if not power_net(n) and len(self.pads.get(n, [])) >= 2]
+        if self.st.get('rails_yield'):
+            # a supply routed as a track keeps no via spots in the finish rounds: they sit next to the pins of the
+            # part it feeds and wall in its signals (on a test board a 6-pad +1V2 around a QFN, which never
+            # routed, cost 5 of the QFN's signals)
+            from .nets import is_track_rail
+            todo = [(n, mine) for n, mine in todo if not is_track_rail(n)]
         for n, mine in todo:
             for p in self.pads.get(n, []):
                 # area-array balls the stage has an escape plan for (escapes / reserve / swap groups): spots next
@@ -638,6 +644,12 @@ class Ctx:
         if 'only' in sel:
             out &= set(sel['only'])
         out = {n for n in out if len(pads.get(n, [])) > 1 and not power_net(n) and n not in prev_nets}
+        if self.st.get('rails_out'):
+            # the finish rounds leave supplies routed as tracks to the plain pass after them: as one of the round's
+            # nets (even one that gives way) a 6-pad +1V2 around a QFN, which never routed, cost 4 of the QFN's
+            # signals on a test board
+            from .nets import is_track_rail
+            out = {n for n in out if not is_track_rail(n)}
         if sel.get('unrouted_only'):
             def routed(n):
                 return any(s['k'] == 'seg' and s['net'] == n and math.dist(s['a'], s['b']) > 0.7
@@ -1530,12 +1542,14 @@ def run_scenario(cfg, stage, prev, init, seed, logp=None):
         lg('%s: congestion history of an earlier run loaded (warm start)' % tag)
     # seeds beyond the first also start from another net order: without swap groups (the finish rounds) the
     # seed changes nothing else, and every scenario would route the same thing
+    from .nets import is_track_rail
     order = list(ctx.nets)
     if seed != 1 and stage.get('shuffle_order', True):
         rnd.shuffle(order)
     best = ctx.r.run(order, ctx.terms, stage.get('iters', 200), on_iter, state, lg, pmax=stage.get('pmax', 200.0), pmul=stage.get('pmul', 1.3),
                      stall=stage.get('stall', 20), anneal_until=stage.get('anneal_until', 0.6), on_stall=on_stall if esc is not False else None, stop=stop,
-                     max_stalls=stage.get('max_stalls', 0), stall_freeze=stage.get('stall_freeze', False))
+                     max_stalls=stage.get('max_stalls', 0), stall_freeze=stage.get('stall_freeze', False),
+                     yield_nets=[n for n in order if is_track_rail(n)] if stage.get('rails_yield') else ())
     if best['score'] == 0 and solved:
         open(solved, 'w').write(tag)
     if hist:

@@ -8,7 +8,7 @@
 # .claude-plugin/plugin.json; scripts/check_release.py keeps them equal to pyproject.toml). pcb-router needs KiCad 10 on this
 # computer; the server says so if it is missing.
 # The private uv is one pinned uv release, checked against its SHA-256 before it is unpacked.
-SPEC='pcb-router==0.1.0a1'
+SPEC='pcb-router==0.1.0a2'
 UV_VERSION='0.13.6'
 
 # An app started from the Dock or Start menu gets a minimal PATH without the folders the uv

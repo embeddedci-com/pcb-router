@@ -85,7 +85,8 @@ for t in sorted(b.GetTracks(), key=_track_key):
             o['shapes'][L].append({'k': 'seg', 'a': [t.GetStart().x / M, t.GetStart().y / M], 'b': [t.GetEnd().x / M, t.GetEnd().y / M],
                                    'r': t.GetWidth() / M / 2, 'net': t.GetNetname(), 'ref': 'trk', 'locked': t.IsLocked(),
                                    'id': t.m_Uuid.AsString(), **({'arc': True} if t.GetClass() == 'PCB_ARC' else {})})
-for z in b.Zones():
+# keep-outs drawn inside a footprint (a Tag-Connect's no-via area, a connector's) are not in b.Zones()
+for z in list(b.Zones()) + [z for f in b.Footprints() for z in f.Zones() if z.GetIsRuleArea()]:
     e = {'layers': [b.GetLayerName(x) for x in z.GetLayerSet().Seq()], 'net': z.GetNetname(), 'name': z.GetZoneName(),
          'pts': poly(z.Outline()), 'notracks': z.GetIsRuleArea() and z.GetDoNotAllowTracks(),
          'novias': z.GetIsRuleArea() and z.GetDoNotAllowVias(), 'priority': z.GetAssignedPriority()}

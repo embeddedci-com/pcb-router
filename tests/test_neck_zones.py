@@ -115,21 +115,24 @@ def test_a_pour_keeps_its_clearance_and_tracks_keep_the_neck_down(tmp_path):
     assert len(clearance_errors()) == 1             # without the rule they are too close
 
 
-def test_the_neck_width_is_a_cap_and_the_board_minimum_stays():
+def test_the_neck_width_is_a_floor_down_to_the_board_minimum():
     # issue #1: the rule asked for tracks of at least the region's width, so DRC flagged the narrower (legal)
-    # tracks inside the courtyard
+    # tracks inside the courtyard: the floor is the board's minimum when that is lower
     w = dict(REGION, w=0.15)
     t = dru([w], min_track=0.1)
-    assert '(constraint track_width (min 0.1mm) (max 0.15mm))' in t
+    assert '(constraint track_width (min 0.1mm))' in t and '(max ' not in t
     assert '(constraint clearance (min 0.1mm))' in t
-    # a minimum above the region's width does not make the rule impossible
-    assert '(constraint track_width (min 0.15mm) (max 0.15mm))' in dru([w], min_track=0.2)
-    assert '(constraint track_width (max 0.15mm))' in dru([w])
-    # rules written before (min only) are read as a cap; the region's own old rule is written anew, once
-    assert '(constraint track_width (max 0.1mm))' in not_zones(OLD)
+    assert '(constraint track_width (min 0.15mm))' in dru([w], min_track=0.2)
+    assert '(constraint track_width (min 0.15mm))' in dru([w])
+    # no cap: a 0.3 mm power track that enters the courtyard is legal (a cap flagged hundreds on a BGA board)
+    assert '(max ' not in dru([w], OLD, min_track=0.1)
+    # rules written while the width was a cap are a floor again; the region's own old rule is written anew, once
+    capped = OLD.replace('(min 0.1mm))\n  (constraint clearance', '(min 0.09mm) (max 0.1mm))\n  (constraint clearance')
+    assert capped != OLD and '(constraint track_width (min 0.09mm))' in not_zones(capped)
+    assert '(constraint track_width (min 0.1mm))' in not_zones(OLD.replace('(min 0.1mm))\n  (constraint clearance', '(max 0.1mm))\n  (constraint clearance'))
+    assert '(constraint track_width (min 0.1mm))' in not_zones(OLD)
     t = dru([w], OLD, min_track=0.1)
     assert t.count('(rule "pcbroute neck-down U1"') == 1 and '(rule "own"' in t
-    assert '(min 0.1mm) (max 0.15mm)' in t
 
 
 def test_min_track_comes_from_fab_then_the_project(tmp_path):

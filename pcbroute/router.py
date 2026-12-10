@@ -800,7 +800,7 @@ class Router:
 
     def run(self, nets, terms, iters=100, on_iter=None, state=None, log=None, pres0=0.5, pmul=1.3, pmax=200.0,
             stall=20, on_stall=None, hist_kick=4.0, stop=None, incremental=True, full_every=10, sample=0.1, warm=2,
-            anneal_until=0.6, seed=0, max_stalls=0, stall_freeze=False):
+            anneal_until=0.6, seed=0, max_stalls=0, stall_freeze=False, yield_nets=()):
         """PathFinder. terms(net) -> terminals. on_iter(router, pairs, failed, it) may change terminals
         (pin swaps) and rip nets. state() -> extra state to keep with the best pass.
         When the best result has not improved for `stall` passes, the cells still shared get a large
@@ -814,10 +814,15 @@ class Router:
         stall_freeze: on a stall, instead of dropping the present-cost factor, freeze the nets that overlap
         nothing for the next `stall` passes (only the conflicting and failed nets move); a net that fails twice
         in a row while they are frozen ends the freeze.
+        yield_nets: nets that give way to the others (supplies routed as tracks in the finish rounds): routed last
+        in every pass, only through cells no other net uses (other nets' routes are walls to them), and a pass
+        that leaves one of them failed scores a little better than one that leaves another net failed.
         returns best: dict(score, cells, failed, paths, state, it)."""
         self.iters = iters; self.anneal_until = anneal_until
         rng = random.Random(seed)
-        pres = pres0; order = list(nets); best = None; t0 = time.time(); since = 0; self.escalations = 0
+        Y = set(yield_nets) & set(nets)
+        last = lambda o: [n for n in o if n not in Y] + [n for n in o if n in Y]
+        pres = pres0; order = last(nets); best = None; t0 = time.time(); since = 0; self.escalations = 0
         tm = collections.Counter(); force_full = True; conf = {}; routed = 0; it = -1
         stalls = 0; frozen = set(); frozen_until = -1; fails = collections.Counter()
         em_redo = set(); em_best = None; em_since = 0; patience = getattr(self.em, 's', {}).get('patience', 8) if self.em else 0
@@ -849,7 +854,7 @@ class Router:
             tb = time.time(); tm['select'] += tb - ta
             for net in todo:
                 self.rip(net)
-                p = self.route_net(net, terms(net), pres)
+                p = self.route_net(net, terms(net), max(pres, self.hard_at) if net in Y else pres)
                 if p is None:
                     continue
                 self.paths[net] = p; self.add_usage(net, p, +1)
@@ -860,7 +865,7 @@ class Router:
                 if any(k >= 2 for k in fails.values()):
                     frozen = set(); fails.clear()
             pairs, cells = self.pairs()
-            score = cells + 1000 * len(failed)
+            score = cells + 1000 * len(failed) - sum(1 for n in failed if n in Y)
             legal = score; em_score = 0.0
             if self.em is not None:
                 # electrical: the victims over their crosstalk budget (and their worst aggressors) go again next
@@ -919,7 +924,7 @@ class Router:
             bad = collections.Counter()
             for (a, b), k in pairs.items():
                 bad[a] += k; bad[b] += k
-            order = failed + sorted([n for n in nets if n not in failed], key=lambda n: -bad.get(n, 0))
+            order = last(failed + sorted([n for n in nets if n not in failed], key=lambda n: -bad.get(n, 0)))
             tm['history'] += time.time() - te
         n = it + 1; tt = time.time() - t0
         self.stats.update({'passes': n, 'seconds': tt, 'routed': routed})

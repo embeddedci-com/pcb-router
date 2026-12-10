@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pcb-router"
 # The release tag is v<version> (scripts/check_release.py checks it, with server.json and the CHANGELOG).
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Agent-driven layout loop for KiCad: BGA escapes, buses with FPGA pin swaps, KiCad DRC checked"
 readme = "README.md"
 license = "Apache-2.0"

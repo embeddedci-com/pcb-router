@@ -110,10 +110,12 @@ def not_zones(text):
                      r"(?: && A\.Type != 'Zone' && B\.Type != 'Zone')?$", c.strip())
         return m.group(1) + condition(q.group(1), q.group(2)) + m.group(3) if q else m.group(0)
     text = re.sub(r'(\(rule "pcbroute[^"]*"\s*\(condition ")([^"]*)(")', fix, text)
-    # rules written before the width became a cap asked for at least the region's width: now at most
-    return re.sub(r'(\(rule "pcbroute neck-down[^"]*"\s*\(condition "[^"]*"\)\s*\(constraint track_width )\(min ([^)]*)\)\)',
-                  r'\1(max \2))', text)
-
+    # rules written while the width was a cap ((max w), or (min m) (max w)): a floor again, (min m) else (min w).
+    # The router narrows only the tracks between the pads, so a power track that merely enters the courtyard
+    # broke the cap (hundreds of false track_width errors under a BGA)
+    return re.sub(r'(\(rule "pcbroute neck-down[^"]*"\s*\(condition "[^"]*"\)\s*\(constraint track_width )'
+                  r'(?:\(min ([^)]*)\) )?\(max ([^)]*)\)\)',
+                  lambda m: '%s(min %s))' % (m.group(1), m.group(2) or m.group(3)), text)
 
 def min_track(cfg):
     """the narrowest track the board allows: fab.min_track, else the project's minimum track width, else its
@@ -135,7 +137,9 @@ def min_track(cfg):
 
 def dru(regions, base='', min_track=None):
     """KiCad custom rules (.kicad_dru text): the project's own rules, then one rule per region (see condition).
-    A region caps the track width at its width (max) and keeps the board's minimum (min_track, see min_track())"""
+    A region lets tracks inside go down to its width, or to the board's minimum when that is lower (min_track, see
+    min_track()). No cap: the router narrows only the tracks between the pads, and a wider track that enters the
+    courtyard is legal (KiCad's clearance check still applies to it)"""
     import re
     # a project that took the routed rules back (pcb-router sync) has the regions' rules already: written anew
     for r in regions:
@@ -146,10 +150,10 @@ def dru(regions, base='', min_track=None):
     for r in regions:
         f = 'intersectsArea' if r.get('area') else 'intersectsCourtyard'
         k = r.get('area') or r['ref']
-        lo = '(min %smm) ' % round(min(float(min_track), float(r['w'])), 4) if min_track else ''
+        lo = round(min(float(min_track), float(r['w'])), 4) if min_track else r['w']
         out += ['(rule "pcbroute neck-down %s"' % r['ref'],
                 '  (condition "%s")' % condition(f, k),
-                '  (constraint track_width %s(max %smm))' % (lo, r['w']),
+                '  (constraint track_width (min %smm))' % lo,
                 '  (constraint clearance (min %smm)))' % r['c']]
     return '\n'.join(out) + '\n'
 

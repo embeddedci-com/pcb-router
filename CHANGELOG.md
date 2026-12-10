@@ -6,6 +6,24 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 
 ## Unreleased
 
+- Fixed: rule areas drawn inside a footprint (the no-via area of a Tag-Connect or a connector's keep-out) were not
+  read, only those drawn on the board, so the stages placed vias in them and KiCad's DRC reported
+  `items_not_allowed`. The board reader now takes footprint rule areas too, and so do `viaspot`, `near` and
+  the layout facts (layout rules). Footprint copper zones are still left out, as before.
+- Fixed: a via could touch a no-via rule area as long as its centre stayed out: the router's no-via mask was
+  the area itself, while KiCad's DRC reports any via that overlaps it. The mask now grows by a via radius, so a
+  via on a pad at the area's edge (a Tag-Connect footprint's area runs through its pad centres) is refused.
+
+## 0.1.0a2
+
+- Supplies routed as tracks (a power net by name with no zone anywhere, such as a `+1V2` from an LDO to its
+  decaps) give way to the signals. The finish rounds leave them out (the plain pass after each round routes
+  them with their net class width, as before the rule that routes them as tracks), unblock and the hotspot rounds no longer rip
+  or move anything for them, and a stage that still has one among its nets routes it after the signals, only
+  through room no other net uses, and keeps no via spots for it in the finish. On a test board a 6-pad `+1V2`
+  around a QFN, which never connected, cost 4 of the QFN's signals as one of the finish rounds' nets. The compiled
+  stages (local, buses, fan-outs) still route these rails as before. A net named in `signal_nets` is a full
+  signal and does not give way.
 - `finish.nets.exclude` keeps nets out of the whole finish (issue #7). The plain pass and the island pass gave
   every net still unconnected a trial of its own, and a trial routes its net whatever the exclude says, so a
   net left to be routed by hand (a USB pair, an RF net) was routed anyway. Both passes now leave those nets out
@@ -13,10 +31,12 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
   it: a `nets` with only an `exclude` made the rounds route nothing. The diagnosis lists an excluded net as
   `excluded` instead of trying it, and the finish rounds stop when only excluded or walled-in nets are left.
 - Fixed: the `.kicad_dru` rule written for each `neckdown` region asked for tracks of at least `width`, so
-  KiCad's DRC flagged the narrower tracks inside the courtyard (legal ones, at the board's own width). The rule
-  now caps the width at `width` and keeps the board's minimum: `fab.min_track`, else the project's minimum track
-  width, else its narrowest netclass track. Rules of this kind already in a project's `.kicad_dru` (taken back by
-  `pcb-router sync`) are read as a cap too, and a region's old rule is replaced, not repeated. Routing is the same.
+  KiCad's DRC flagged the narrower tracks inside the courtyard (legal ones, at the board's own width). The floor
+  is now the board's minimum when that is lower than `width`: `fab.min_track`, else the project's minimum track
+  width, else its narrowest netclass track. The rule sets no upper limit: the router narrows only the tracks
+  between the pads, and a wider power or ground track that enters the courtyard is legal. Rules already in a
+  project's `.kicad_dru` (taken back by `pcb-router sync`) that cap the width are made a floor again, and a
+  region's old rule is replaced, not repeated. Routing is the same.
 - Fixed: `viaspot` (and the other board queries and edits, CLI and MCP) read `route.json` as raw JSON, so a
   config that gives the via only as `fab.via` (the documented way) got the board's own via instead of the one the
   stages place. They now read the config the way a run does: paths relative to the config file and the `fab`
