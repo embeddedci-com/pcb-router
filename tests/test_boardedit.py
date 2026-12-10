@@ -81,6 +81,36 @@ def _nets_at(b, box):
     return r
 
 
+NO_VIA_AREA = """	(zone
+		(net 0)
+		(net_name "")
+		(layers "F.Cu" "B.Cu")
+		(name "NOVIA")
+		(hatch edge 0.5)
+		(connect_pads (clearance 0))
+		(min_thickness 0.25)
+		(keepout (tracks allowed) (vias not_allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+		(fill (thermal_gap 0.5) (thermal_bridge_width 0.5))
+		(polygon (pts (xy 24 14) (xy 26 14) (xy 26 16) (xy 24 16)))
+	)
+"""
+
+
+@needs_kicad
+def test_a_no_via_area_keeps_the_whole_via_out(board, tmp_path):
+    # the via's centre is outside the area, its copper is not: KiCad's DRC flags it (items_not_allowed)
+    txt = open(board).read().rstrip()
+    assert txt.endswith(')')
+    nb = tmp_path / 'novia.kicad_pcb'
+    nb.write_text(txt[:-1] + NO_VIA_AREA + ')\n')
+    r = E.viaspot(str(nb), 'N4', [26.1, 15.0, 26.1, 15.0], via=[0.6, 0.3], pads_only=True)
+    assert r['free'] == 0 and 'rule area NOVIA' in r['spots'][0]['nearest']
+    r = E.viaspot(str(nb), 'N4', [26.5, 15.0, 26.5, 15.0], via=[0.6, 0.3], pads_only=True)
+    assert r['free'] == 1
+    with pytest.raises(E.EditError, match='rule area NOVIA'):
+        E.add_via(str(nb), str(tmp_path / 'out.kicad_pcb'), 'N4', [26.1, 15.0], via=[0.6, 0.3])
+
+
 @needs_kicad
 def test_viaspot_counts_tracks_unless_pads_only(board):
     # the F.Cu SIG track runs along y = 5 from x 17 to 23.2: no N4 via on it, but one once it is ripped

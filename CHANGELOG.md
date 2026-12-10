@@ -6,6 +6,12 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 
 ## Unreleased
 
+- Fixed: `viaspot`, `add_via`, the RF fence planner and the island stitching vias checked only the via's centre
+  against rule areas that allow no vias, so a via just outside the area with its copper over the edge passed and
+  KiCad's DRC reported `items_not_allowed`. They now keep the whole via out, as the router's own via mask does
+  since 0.1.0. `add_via` refuses a spot in such an area, and the island vias also see rule areas drawn inside
+  footprints.
+
 ## 0.1.0
 
 The first release that is not an alpha. Breaking `route.json` changes before 1.0 are still possible; `pcb-router check` names them.

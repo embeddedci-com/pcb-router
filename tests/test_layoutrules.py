@@ -183,6 +183,17 @@ def test_fence_check_and_plan():
     assert not any(abs(v['x'] - 8) < 0.5 for v in p['vias'])
 
 
+
+def test_fence_keeps_the_whole_via_out_of_a_no_via_area():
+    ys = {round(v['y'], 3) for v in FN.plan(rf_board(), rules())['vias']}
+    top = max(ys)
+    # an area that starts just past the top row's via centres: those vias would reach into it
+    f = rf_board()
+    f['rule_areas'] = [{'name': 'NV', 'layers': LAYERS, 'pts': [rect(0, top + 0.1, W, top + 1.0)], 'no': ['vias']}]
+    p = FN.plan(f, rules())
+    assert p['vias'] and all(v['y'] + 0.175 <= top + 0.1 or v['y'] - 0.175 >= top + 1.0 for v in p['vias'])
+
+
 def test_groups():
     f = facts(pads=[pad('T3', '1', '/TX', 2, 2), pad('T1', '1', '/RX', 5, 2), pad('T1', '2', 'GND', 4, 2)],
               netclass={'/TX': 'RF_50', '/RX': 'RF_50', 'GND': 'PWR'})

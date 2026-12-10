@@ -150,7 +150,8 @@ def obstacles(b, netname, tracks, pads):
         bb = p.GetBoundingBox()
         r = math.hypot(bb.GetWidth(), bb.GetHeight()) / 2
         out.append(('pt', bb.Centre(), r, p.GetDrillSize().x / 2 if p.HasHole() else 0))
-    keep = [z for z in b.Zones() if z.GetIsRuleArea() and z.GetDoNotAllowVias()]
+    zones = list(b.Zones()) + [z for f in b.Footprints() for z in f.Zones()]      # footprint rule areas too
+    keep = [z for z in zones if z.GetIsRuleArea() and z.GetDoNotAllowVias()]
     return out, keep
 
 
@@ -201,7 +202,7 @@ def via_spots(b, own, mainf, obs, keep, dia, drill, cap=VIA_SPOTS):
                 x = bb.GetLeft()
                 while x <= bb.GetRight():
                     v = pcbnew.VECTOR2I(int(x), int(y))
-                    if c.Contains(v) and not any(z.Outline().Contains(v) for z in keep):
+                    if c.Contains(v) and not any(z.Outline().Collide(v, vr) for z in keep):    # the whole via out
                         r = room(v, near, vr, dr)
                         if r >= 0:     # room past 1 mm is no better; then nearer the overlap's middle
                             cands.append((min(r, pcbnew.FromMM(1)), -math.hypot(x - bb.Centre().x, y - bb.Centre().y), v,

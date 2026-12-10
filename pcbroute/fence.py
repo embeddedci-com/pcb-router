@@ -67,7 +67,7 @@ def plan(facts, cfg=None):
         P = Point(x, y)
         if not outline.contains(P) or edge.distance(P) < ec + r:
             return 'edge'
-        if any(g.contains(P) for g in novia):
+        if any(g.distance(P) < r for g in novia):         # the whole via, not only its centre (KiCad's DRC)
             return 'rule area'
         if gfill is not None and not gfill.contains(P):
             return 'no ground fill'
