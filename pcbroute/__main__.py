@@ -1200,7 +1200,7 @@ def summary(r):
             'ripped_items': sum(len(x.get('items', [])) for x in r.get('auto_rip', [])),
             'ripped_for': sorted({w for x in r.get('auto_rip', []) for w in x.get('why', [])}),
             'legalized': r.get('legalized', {}), 'hotspots': r.get('hotspots', []), 'fixed': r.get('fixed', []),
-            'pairs_failed': r.get('pairs_failed', [])}
+            'pairs_failed': r.get('pairs_failed', []), 'pairs_crossover': r.get('pairs_crossover', [])}
 
 
 def short(d):
@@ -1231,19 +1231,31 @@ def working_copy_md(rep):
 
 
 def pairs_md(rep):
-    """the pairs a stage could not route together (each routed as two single nets): the last reason per pair"""
-    why = {}
+    """the pairs a stage could not route together (each routed as two single nets): the last reason per pair;
+    and the pairs routed with a via crossover (pair_crossover)"""
+    why = {}; cross = {}
     for s in rep.get('stages', []):
         for f in s.get('pairs_failed', []):
             why[tuple(f['pair'])] = (s['stage'], f['why'])
+        for p in s.get('pairs_crossover', []):
+            cross[tuple(p)] = s['stage']
+            why.pop(tuple(p), None)
+    L = []
+    if cross:
+        L += ['', '## Differential pairs with a via crossover', '',
+              'P and N swap sides between the ends of these pairs, so they cross over at a layer change (`pair_crossover`): '
+              'each net takes a via there, with a short stretch that is not side by side. Check it against the link\'s skew budget.', '']
+        for (P, N), stg in sorted(cross.items()):
+            L.append('- %s / %s (%s)' % (P.split('/')[-1], N.split('/')[-1], stg))
     if not why:
-        return []
-    L = ['', '## Differential pairs routed as two nets', '',
-         'Warning: these pairs were not routed side by side, so their tracks are uncoupled and their lengths may differ '
-         '(the skew per pair is in "Layout rules", Diff pairs). Route them by hand if the interface needs a coupled pair.', '']
+        return L
+    L += ['', '## Differential pairs routed as two nets', '',
+          'Warning: these pairs were not routed side by side, so their tracks are uncoupled and their lengths may differ '
+          '(the skew per pair is in "Layout rules", Diff pairs). Route them by hand if the interface needs a coupled pair.', '']
     for (P, N), (stg, w) in sorted(why.items()):
         L.append('- %s / %s: %s (%s)' % (P.split('/')[-1], N.split('/')[-1], w, stg) +
-                 ('. Swap P and N at one end, or route a via crossover by hand' if 'swap sides' in w else ''))
+                 ('. Swap P and N at one end, set `pair_crossover: true` for a via crossover, or route one by hand'
+                  if w == 'P and N swap sides between the ends' else ''))
     return L
 
 

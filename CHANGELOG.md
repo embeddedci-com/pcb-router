@@ -6,6 +6,25 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 
 ## Unreleased
 
+- Differential pairs: new key `pair_crossover` (default `false`; top level or per stage), issue #3. When P and N
+  swap sides between the ends, the pair is routed together with a via crossover instead of falling back to two
+  single nets: at the first layer change of the pair's route, N takes its via a little before it and P a little
+  after, so each net crosses the other's line on the other layer; a route with no layer change gets one N dive
+  instead (N under P on another layer, two N vias, P crosses over on its own layer, inside N's via pair).
+  `report.md` lists the pairs routed with a crossover. `examples/pair-crossover` (made by
+  `bench/make_crossover_board.py`) is a small USB board with three crossing pairs and one straight one; it routes
+  in under a minute and runs end to end in `tests/test_example.py`.
+- Fixed: a pair whose route changed layer right at an end point (a via there and no track after it), or stepped
+  down to another layer and straight back up next to a pad, was given up as `unexpected path shape` and routed
+  as two single nets. The step down and back is dropped, and a via at an end point moves back along the pair, so
+  the pair ends on its pad's layer.
+- Pairs arrive at their pads in line with them: the pair's route ends with a short straight lead out of each
+  breakout point. A pair that came in at an angle ended with P and N staggered next to the pads, and one net's
+  fan-in had to pass the other's track end, too close by a few hundredths of a millimetre; the pair was then
+  routed as two single nets.
+- Pair fan-ins: each pad is joined to its own track end with a straight stub where that fits (checked exactly),
+  before the router is asked. With pads at a wider pitch than the pair (USB pads at 0.5 mm, a pair at 0.35 mm),
+  two fan-ins routed on the grid did not fit side by side with the grid's margin and each dived through two vias.
 - Fixed: rule areas drawn inside a footprint (the no-via area of a Tag-Connect or a connector's keep-out) were not
   read, only those drawn on the board, so the stages placed vias in them and KiCad's DRC reported
   `items_not_allowed`. The board reader now takes footprint rule areas too, and so do `viaspot`, `near` and

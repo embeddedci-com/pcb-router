@@ -8,7 +8,7 @@ from .nets import POWER, configure as _power_cfg     # nets that go to planes
 STAGE_KEYS = {'anneal_until', 'feasibility', 'feasibility_max', 'unlock', 'unlock_max', 'unlock_buses', 'layer_cost', 'net_layers', 'width', 'vias', 'viacost', 'repair_vias', 'repair_tries', 'check_connect', 'max_stalls', 'stall_freeze', 'named_blocker', 'blocker_near', 'blocker_tries', 'blocker_trials', 'exit_lane', 'no_escape',
               'cost_regions', 'novia', 'window', 'init', 'seeds', 'iters', 'swap_p', 'reloc_p', 'turn', 'pmax', 'pmul',
               'unblock', 'lock', 'rip', 'escapes', 'reserve', 'fanout', 'nets', 'escalate', 'stall', 'hotspot_retries', 'hotspots', 'fill_seeds', 'impedance', 'electrical', 'rip_existing', 'layer_dirs', 'layer_dir_cost', 'hotspot_renegotiate', 'hotspot_renegotiate_max', 'hotspot_margin', 'hotspot_cut_margin', 'escape_match', 'half_routed', 'hotspot_escape_parts', 'hotspot_rounds', 'hotspot_moves', 'hotspot_move_max', 'via_keepout', 'astar_weight', 'keep_way', 'keep_way_cost', 'keep_way_auto', 'via_spot_cost', 'piece_terms',
-              'pairs', 'pair_gap', 'pair_width', 'pair_breakout', 'solved_grace', 'solved_stop', 'drc_terms', 'hotspot_power', 'hotspot_power_pads', 'repair', 'rip_stage_nets', 'scenarios', 'shuffle_order', 'hotspot_own_parts', 'hotspot_move_tries'}
+              'pairs', 'pair_gap', 'pair_width', 'pair_breakout', 'pair_crossover', 'solved_grace', 'solved_stop', 'drc_terms', 'hotspot_power', 'hotspot_power_pads', 'repair', 'rip_stage_nets', 'scenarios', 'shuffle_order', 'hotspot_own_parts', 'hotspot_move_tries'}
 
 
 def _re_list(v):

@@ -1,0 +1,23 @@
+{
+  "comment": "Four USB pairs from U1: USB1, USB2 and USB4 swap P and N between their ends (USB2 ends on the bottom side), USB3 does not.",
+  "board": "board.kicad_pcb",
+  "project": "board.kicad_pro",
+  "out": "route-out",
+  "layers": {
+    "signal": [
+      "F.Cu",
+      "B.Cu"
+    ]
+  },
+  "pair_suffixes": [
+    [
+      "_DP",
+      "_DM"
+    ]
+  ],
+  "pair_crossover": true,
+  "finish": {
+    "rounds": 2,
+    "pairs": "auto"
+  }
+}

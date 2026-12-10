@@ -638,6 +638,10 @@
       "type": "number",
       "exclusiveMinimum": 0
      },
+     "pair_crossover": {
+      "type": "boolean",
+      "description": "a differential pair whose P and N swap sides between the ends is routed together with a via crossover instead of as two nets (default false)"
+     },
      "escalate": {
       "type": "object",
       "properties": {
@@ -1089,6 +1093,10 @@
         "type": "number",
         "exclusiveMinimum": 0
        },
+       "pair_crossover": {
+        "type": "boolean",
+        "description": "a differential pair whose P and N swap sides between the ends is routed together with a via crossover instead of as two nets (default false)"
+       },
        "escalate": {
         "type": "object",
         "properties": {
@@ -1416,6 +1424,10 @@
     }
    }
   },
+  "pair_crossover": {
+   "type": "boolean",
+   "description": "a differential pair whose P and N swap sides between the ends is routed together with a via crossover instead of as two nets (default false)"
+  },
   "pair_suffixes": {
    "type": "array",
    "items": {
@@ -1426,7 +1438,7 @@
     "minItems": 2,
     "maxItems": 2
    },
-   "description": "differential pair name endings for pairs: auto, [P, N] (default [[\"_P\", \"_N\"], [\"+\", \"-\"]])"
+   "description": "differential pair name endings for pairs: auto, [P, N] (default [[\"_P\", \"_N\"], [\"+\", \"-\"], [\"_P_C\", \"_N_C\"]])"
   },
   "kicad_python": {
    "type": "string",
@@ -1781,6 +1793,10 @@
     "pair_breakout": {
      "type": "number",
      "exclusiveMinimum": 0
+    },
+    "pair_crossover": {
+     "type": "boolean",
+     "description": "a differential pair whose P and N swap sides between the ends is routed together with a via crossover instead of as two nets (default false)"
     },
     "escalate": {
      "type": "object",
