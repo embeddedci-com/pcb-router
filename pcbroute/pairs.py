@@ -438,7 +438,9 @@ def _one(ctx, P, N):
                     why = check(tP, tN, vP, vN, True)
                 if why is None:
                     break
-                whys.setdefault('at a layer change' if dive is None else 'N dive', why)
+                form = 'at a layer change' if dive is None else 'N dive'
+                if whys.get(form, 'no straight run for the crossover') == 'no straight run for the crossover':
+                    whys[form] = why        # the first reason per form, past runs too short to try
             if why is None:
                 break
         if why is not None:
