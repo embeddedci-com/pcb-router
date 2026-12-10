@@ -6,9 +6,10 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 
 ## Unreleased
 
+## 0.1.1
+
 - `pair_crossover`: when no crossover fits, the reason names each form that was tried (`at a layer change: ...;
   N dive: ...`). Only the last attempt's reason was given, which hid why the layer change did not work.
-
 - Fixed: `viaspot`, `add_via`, the RF fence planner and the island stitching vias checked only the via's centre
   against rule areas that allow no vias, so a via just outside the area with its copper over the edge passed and
   KiCad's DRC reported `items_not_allowed`. They now keep the whole via out, as the router's own via mask does
