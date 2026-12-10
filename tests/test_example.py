@@ -64,3 +64,30 @@ def test_example_routes_end_to_end(tmp_path):
     r = subprocess.run([sys.executable, '-m', 'pcbroute', 'run', 'route.json', '--jobs', '2', '--resume'], cwd=d,
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0 and 'finish: resuming after straighten' in r.stdout + r.stderr, r.stdout[-3000:] + r.stderr[-3000:]
+
+
+def test_pair_crossover_example(tmp_path):
+    """examples/pair-crossover (bench/make_crossover_board.py): three USB pairs swap P and N between their ends
+    (issue #3), two with both ends on F.Cu (N dives under P), one ending on the bottom side (the crossover at the
+    layer change); the fourth does not swap. All four are routed coupled, with only the crossover vias"""
+    if QUICK:
+        pytest.skip('a full run (about a minute)')
+    import re
+    d = tmp_path / 'pair-crossover'
+    shutil.copytree(os.path.join(os.path.dirname(HERE), 'examples', 'pair-crossover'), d, ignore=shutil.ignore_patterns('route-out'))
+    env = dict(os.environ, PYTHONPATH=os.path.dirname(HERE))
+    r = subprocess.run([sys.executable, '-m', 'pcbroute', 'run', 'route.json', '--jobs', '2'], cwd=d, capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+    rep = json.load(open(d / 'route-out' / 'report.json'))
+    crossed = {tuple(p) for s in rep['stages'] for p in s.get('pairs_crossover', [])}
+    assert crossed == {('USB1_DP', 'USB1_DM'), ('USB2_DP', 'USB2_DM'), ('USB4_DP', 'USB4_DM')}, crossed
+    final = [x['drc'] for x in rep['rounds'] if x.get('drc') and not x.get('discarded')][-1]
+    assert final['unconnected_real'] == 0 and not final.get('ours'), final
+    # the vias on the pairs are the crossovers' only: a dive puts two on N, the layer change one on each net
+    s = open(d / 'route-out' / 'routed.kicad_pcb').read()
+    vias = {}
+    for m in re.finditer(r'\(via\b(.*?)\n\t\)', s, re.S):
+        n = re.search(r'\(net "([^"]*)"\)', m.group(1))
+        if n and n.group(1).startswith('USB'):
+            vias[n.group(1)] = vias.get(n.group(1), 0) + 1
+    assert vias == {'USB1_DM': 2, 'USB2_DP': 1, 'USB2_DM': 1, 'USB4_DM': 2}, vias

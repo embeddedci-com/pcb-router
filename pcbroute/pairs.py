@@ -124,6 +124,59 @@ def _ends(ctx, P, N, couple=3.0):
     return [(a, pn[1]), (b, pn[0])]
 
 
+def _run_len(pts):
+    return sum(math.dist(pts[q], pts[q + 1]) for q in range(len(pts) - 1))
+
+
+def _tidy_path(runs, vias, L0, L1, pull, tiny=0.2):
+    """the centre line as runs [(layer, polyline)] with exactly one via between each two, or why not.
+    The router's path may change layer right at an end point (a via there and no run after it) or step down
+    and straight back up (a run of a few grid steps between two vias, on its way to an end on the first
+    layer). The steps back are dropped; a via at an end point moves `pull` mm back along its run, so the run
+    on the end's layer gets the rest. L0 / L1: the layers of the start and end points (L1 None: any)."""
+    runs = [(L, list(pts)) for L, pts in runs]; vias = list(vias)
+    near = lambda a, b: math.dist(a, b) < 1e-6
+    if vias and runs and near(vias[0], runs[0][1][0]) and runs[0][0] != L0:          # via at the start point
+        runs.insert(0, (L0, [vias[0], vias[0]]))
+    if vias and runs and len(vias) == len(runs) and near(vias[-1], runs[-1][1][-1]) and L1 and runs[-1][0] != L1:
+        runs.append((L1, [vias[-1], vias[-1]]))                                       # via at the end point
+    if len(vias) != len(runs) - 1:
+        return 'unexpected path shape'
+    # a short step down and back up between two runs on one layer: dropped, the runs joined
+    k = 1
+    while k < len(runs) - 1:
+        if _run_len(runs[k][1]) < tiny and runs[k - 1][0] == runs[k + 1][0]:
+            L = runs[k - 1][0]
+            pts = []
+            for p in runs[k - 1][1] + runs[k + 1][1]:
+                if not pts or not near(p, pts[-1]):
+                    pts.append(p)
+            runs[k - 1:k + 2] = [(L, pts)]
+            del vias[k - 1:k + 1]
+            k = max(1, k - 1)
+        else:
+            k += 1
+    # a run of (almost) no length at an end, on another layer than its neighbour: the via moves back
+    for first in (False, True):
+        if len(runs) < 2:
+            break
+        e, nb = (0, 1) if first else (-1, -2)
+        if _run_len(runs[e][1]) >= pull:
+            continue
+        Ln, pts = runs[nb]
+        ls = LineString(pts if not first else pts[::-1])
+        if ls.length - pull < tiny:
+            return 'unexpected path shape'
+        kept = list(substring(ls, 0, ls.length - pull).coords)
+        v = tuple(kept[-1])
+        end = runs[e][1][-1] if not first else runs[e][1][0]
+        if first:
+            runs[nb] = (Ln, kept[::-1]); runs[e] = (runs[e][0], [end, v]); vias[0] = v
+        else:
+            runs[nb] = (Ln, kept); runs[e] = (runs[e][0], [v, end]); vias[-1] = v
+    return runs, vias
+
+
 def _one(ctx, P, N):
     R = ctx.R; m = ctx.m; r = ctx.r; st = ctx.st
     ends = _ends(ctx, P, N)
@@ -141,11 +194,12 @@ def _one(ctx, P, N):
     W = max([2 * WL[L] + GL[L] for L in lay] or [2 * w + g])
     off = (w + g) / 2
     usev = r.netvia.get(P, False) and r.netvia.get(N, False)
+    vv0 = max(m.via_dia + max(R.clearance(P), R.clearance(N)), m.via_drill + R.hole_to_hole) + m.M
     r.set_net(pseudo, W, lay, usev)
     if hasattr(m, 'CL') and m.CL.shape[0] != len(m.nets):
         m._cl()
     # breakout points: from the middle of the two pads toward the other end until the fat track fits
-    bo = []
+    bo = []; lead = []
     for k, (pp, pn) in enumerate(ends):
         o = ends[1 - k]
         cx, cy = (pp['x'] + pn['x']) / 2, (pp['y'] + pn['y']) / 2
@@ -172,11 +226,24 @@ def _one(ctx, P, N):
             return 'no room to break out at %s' % pp['ref']
         hit = best[1]
         bo.append(hit)
+        # a straight lead out of the breakout, away from the pads: the pair arrives in line with them, so P and N
+        # end side by side next to their own pads (arriving at an angle staggers the ends and one net's fan-in
+        # has to squeeze past the other's track end)
+        ux, uy = _unit(hit[1] - cx, hit[2] - cy)
+        ld = None
+        for t in (2 * W, W):
+            x, y = hit[1] + t * ux, hit[2] + t * uy
+            j, i = m.fi(x, y)
+            if 0 <= j < m.NYF and 0 <= i < m.NXF and f[j, i]:
+                ld = (L, x, y); break
+        lead.append(ld)
     def center(term_b):
         """the centre line from end A's breakout to term_b: (runs [(layer, polyline)], vias) or why not"""
         w0 = r.astar_w; r.astar_w = 1.0           # the pair's centre line wants the clean (exact) path shape
+        st0 = lead[0] or bo[0]
+        tb = [lead[1]] if len(term_b) == 1 and term_b[0] is bo[1] and lead[1] else term_b
         try:
-            cells = r.route_net(pseudo, [[bo[0]], term_b], 0.0)
+            cells = r.route_net(pseudo, [[st0], tb], 0.0)
         finally:
             r.astar_w = w0
         if cells is None:
@@ -193,8 +260,15 @@ def _one(ctx, P, N):
                 runs[-1][1].append(tuple(b))
             else:
                 runs.append((L, [tuple(a), tuple(b)]))
-        if len(vias) != len(runs) - 1:
-            return 'unexpected path shape'
+        got = _tidy_path(runs, [tuple(v) for v in vias], st0[0], tb[0][0] if len(tb) == 1 else None, max(W, vv0))
+        if isinstance(got, str):
+            return got
+        runs, vias = got
+        # the leads back to the breakout points, straight
+        if st0 is not bo[0] and runs[0][0] == bo[0][0]:
+            runs[0] = (runs[0][0], [(bo[0][1], bo[0][2])] + runs[0][1])
+        if tb[0] is not term_b[0] and runs[-1][0] == bo[1][0]:
+            runs[-1] = (runs[-1][0], runs[-1][1] + [(bo[1][1], bo[1][2])])
         return runs, vias
 
     # which side is P at the first end, and is it the same at the last end (else the pair is twisted)
@@ -292,7 +366,9 @@ def _one(ctx, P, N):
             s = sP
             v1 = (X[0] - h * dx - s * nx * svx, X[1] - h * dy - s * ny * svx)       # N's side before X
             v2 = (X[0] + h * dx + s * nx * svx, X[1] + h * dy + s * ny * svx)       # N's side after X
-            Pa = cut(offset(L, pre, s), 0, h); Pb = cut(offset(L, post, -s), h, 0)
+            # P crosses over N's line within h/2 of X, so it stays clear of N's track ends at +-h (crossing
+            # right at N's ends brings the tracks closer than the gap)
+            Pa = cut(offset(L, pre, s), 0, h / 2); Pb = cut(offset(L, post, -s), h / 2, 0)
             Na = cut(offset(L, pre, -s), 0, h); Nb = cut(offset(L, post, s), h, 0)
             if None in (Pa, Pb, Na, Nb):
                 return 'no straight run for the crossover'
@@ -371,6 +447,35 @@ def _one(ctx, P, N):
         why = check(tP, tN, vP, vN, False)
         if why is not None:
             return why
+    # fan-in, where it fits: a straight stub from each track end to its pad, checked exactly. The pads are often
+    # at a wider pitch than the pair (USB, 0.5 mm pads, 0.35 mm pair): two fan-ins routed on the grid, with its
+    # margin, do not fit side by side there and dive through vias. The rest are routed below (pair_terms).
+    direct, stubs = set(), {P: [], N: []}
+    for ei, e in enumerate(ends):
+        for k, (net, ts) in enumerate(((P, tP), (N, tN))):
+            t = ts[0] if ei == 0 else ts[-1]
+            L, q = t[0], (t[1] if ei == 0 else t[2])
+            pd = e[k]
+            if L not in pd['layers']:
+                continue
+            a, b = (pd['x'], pd['y']), tuple(q)
+            if math.dist(a, b) < 1e-6:
+                direct.add((k, ei)); continue
+            ww = WL.get(L, w)
+            n = max(2, int(math.dist(a, b) / (m.FG / 2)))
+            JI = [m.fi(b[0] + (a[0] - b[0]) * i / n, b[1] + (a[1] - b[1]) * i / n) for i in range(n + 1)]
+            if m.free_pts(L, net, ww, [q_[0] for q_ in JI], [q_[1] for q_ in JI]).all():
+                stubs[net].append((L, b, a, ww)); direct.add((k, ei))
+    if stubs[P] or stubs[N]:
+        for L in set(x[0] for x in stubs[P] + stubs[N]):
+            gP = [LineString([a, b]).buffer(ww / 2) for LL, a, b, ww in tP + stubs[P] if LL == L]
+            gN = [LineString([a, b]).buffer(ww / 2) for LL, a, b, ww in tN + stubs[N] if LL == L]
+            if gP and gN and unary_union(gP).distance(unary_union(gN)) < R.clearance(P) - 1e-3:
+                direct = {(k, ei) for k, ei in direct if not any(math.dist(x[2], (ends[ei][k]['x'], ends[ei][k]['y'])) < 1e-6
+                                                               for x in stubs[(P, N)[k]])}
+                stubs = {P: [], N: []}
+                break
+    tP, tN = tP + stubs[P], tN + stubs[N]
     for net, ts, vs in ((P, tP, vP), (N, tN, vN)):
         m.add_route(net, [(L, a, b, ww) for L, a, b, ww in ts], vs)
         for L, a, b, ww in ts:
@@ -381,11 +486,15 @@ def _one(ctx, P, N):
     r.clear_cache()
     # fan-in: each pad to its own track end
     for net, ts, k in ((P, tP, 0), (N, tN, 1)):
+        ts = [t for t in ts if t not in stubs[net]]
         a = ts[0]; b = ts[-1]
         tree = [(a[0], a[1][0], a[1][1]), (b[0], b[2][0], b[2][1])]
         T = [tree]
-        for e in ends:
+        for ei, e in enumerate(ends):
             p = e[k]
+            if (k, ei) in direct:           # joined by its stub: part of the tree
+                tree += [(L, p['x'], p['y']) for L in p['layers'] if L in r.layers]
+                continue
             T.append([(L, p['x'], p['y']) for L in p['layers'] if L in r.layers])
         used = {id(e[k]) for e in ends}
         for p in ctx.pads.get(net, []):         # pads off the pair leg (a filter's capacitor): joined as usual

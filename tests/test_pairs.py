@@ -55,8 +55,12 @@ def test_pair_routed_together(tmp_path):
     (pa, pb), (na, nb) = ends(gp), ends(gn)
     assert not LineString([(5.0, 5.0), pa]).intersects(LineString([(5.0, 5.5), na]))
     assert not LineString([(15.0, 9.0), pb]).intersects(LineString([(15.0, 9.5), nb]))
-    # each pad is left to the router for its fan-in, toward the pair's own track
-    assert len(ctx.terms('D_P')) == 3 and len(ctx.terms('D_N')) == 3
+    # each pad is joined to its own track end by a straight stub (checked exactly), so nothing is left to the
+    # router: one term, the pair's copper with both pads in it
+    for net, pads in (('D_P', [(5.0, 5.0), (15.0, 9.0)]), ('D_N', [(5.0, 5.5), (15.0, 9.5)])):
+        T = ctx.terms(net)
+        assert len(T) == 1 and all(any(math.dist(q[1:], pd) < 1e-6 for q in T[0]) for pd in pads), T
+        assert all(any(math.dist(s['b'], pd) < 1e-6 for s in ctx.out_stubs if s['net'] == net) for pd in pads)
 
 
 def test_pair_with_via_pair(tmp_path):
@@ -165,3 +169,21 @@ def test_diagnose_names_a_pair_crossover(tmp_path):
     res = diagnose(cfg, dict(st, layers=['F.Cu'], vias='none', pairs=None), ['L_P'], str(tmp_path / 'diag'), lg=lambda *a: None)
     assert [r['reason'] for r in res] == ['pair crossover'] and res[0]['pair'] == ['L_P', 'L_N'], res
     assert 'polarity' in res[0]['detail']
+
+
+def test_tidy_path_takes_out_a_via_at_an_end_and_a_step_down_and_back():
+    from pcbroute.pairs import _tidy_path
+    # a via right at the end point, no run after it: the via moves back along the run
+    got = _tidy_path([('B.Cu', [(28.0, 11.0), (10.0, 11.0)])], [(10.0, 11.0)], 'B.Cu', 'F.Cu', 0.6)
+    runs, vias = got
+    assert [L for L, _ in runs] == ['B.Cu', 'F.Cu'] and len(vias) == 1 and math.dist(vias[0], (10.6, 11.0)) < 1e-9
+    assert runs[0][1][-1] == vias[0] and runs[1][1] == [vias[0], (10.0, 11.0)]
+    # a step down and straight back up at the end: dropped, the pair stays on F.Cu
+    runs, vias = _tidy_path([('F.Cu', [(30.0, 8.8), (10.83, 8.8)]), ('B.Cu', [(10.83, 8.8), (10.78, 8.8)])],
+                            [(10.83, 8.8), (10.78, 8.8)], 'F.Cu', 'F.Cu', 0.6)
+    assert vias == [] and [L for L, _ in runs] == ['F.Cu'] and runs[0][1][-1] == (10.78, 8.8)
+    # a normal layer change is kept as it is
+    runs, vias = _tidy_path([('F.Cu', [(0, 0), (5, 0)]), ('B.Cu', [(5, 0), (9, 0)])], [(5, 0)], 'F.Cu', 'B.Cu', 0.6)
+    assert vias == [(5, 0)] and len(runs) == 2
+    # too short to move the via back
+    assert _tidy_path([('B.Cu', [(10.3, 0), (10.0, 0)])], [(10.0, 0)], 'B.Cu', 'F.Cu', 0.6) == 'unexpected path shape'
