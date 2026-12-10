@@ -222,7 +222,17 @@ def main():
                         continue
                     m = rule.get('margin', 0.0)
                     neck.append((c, [bb[0] - m, bb[1] - m, bb[2] + m, bb[3] + m], m, rule.get('clearance', 0.1)))
-        areas = [(z, bb) for z, bb in rule_areas() if z.GetDoNotAllowVias() and boxes_meet(bb, far)]
+        areas = []
+        for z, bb in rule_areas():
+            if z.GetDoNotAllowVias() and boxes_meet(bb, far):
+                o, segs = z.Outline(), []
+                for i in range(o.OutlineCount()):
+                    for ch in [o.COutline(i)] + [o.CHole(i, h) for h in range(o.HoleCount(i))]:
+                        n = ch.PointCount()
+                        for k in range(n):
+                            p, q = ch.CPoint(k), ch.CPoint((k + 1) % n)
+                            segs.append((p.x / M, p.y / M, q.x / M, q.y / M))
+                areas.append((z, bb, segs))
         edge = T(ds.m_CopperEdgeClearance)
         outline = pcbnew.SHAPE_POLY_SET()
         has_outline = b.GetBoardPolygonOutlines(outline, False)
@@ -246,9 +256,13 @@ def main():
                     nk = ncl
                     break
             worst, who = 9.0, ''
-            for z, bb in areas:
+            for z, bb, segs in areas:
                 if z.Outline().Contains(P):
                     worst, who = -9.0, 'rule area %s (no vias)' % (z.GetZoneName() or '?')
+                else:                       # KiCad flags a via that only overlaps the area, so it counts like copper
+                    da = min([dseg(x, y, *e) for e in segs] or [9.0]) - r
+                    if da < worst:
+                        worst, who = da, 'rule area %s (no vias)' % (z.GetZoneName() or '?')
             if has_outline and outline.OutlineCount():
                 if not outline.Contains(P):
                     worst, who = -9.0, 'outside the board'
@@ -732,6 +746,10 @@ def main():
         net = find_net(a['net']); me = net.GetNetname()
         x, y = a['at']; d, drill = a.get('via') or [T(ds.GetCurrentViaSize()), T(ds.GetCurrentViaDrill())]
         r = d / 2; mycl = clearance_of(me)
+        for z, bb in rule_areas():
+            if z.GetDoNotAllowVias() and z.Outline().Collide(V(x, y), int(round(r * M))):
+                raise SystemExit('no via at (%.3f, %.3f): it reaches into rule area %s, which allows no vias (viaspot finds '
+                                 'free spots)' % (x, y, z.GetZoneName() or '?'))
         for f in b.GetFootprints():
             for p in f.Pads():
                 if p.GetNetname() == me and me:
