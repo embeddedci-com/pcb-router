@@ -31,7 +31,7 @@ anything.
 
 <!-- mcp-name: io.github.embeddedci-com/pcb-router -->
 
-## Status: alpha
+## Status: 0.1, before 1.0
 
 What to expect from 0.1:
 
@@ -48,7 +48,7 @@ What to expect from 0.1:
 - **Pin swaps and part moves change your design.** The end of every run and the top of `report.md`
   list them; `assign.json` must go back into your FPGA constraints and schematic.
 - KiCad 10 is required (checked at start). Tested on macOS and Linux; Windows is untested.
-- `route.json` keys may still change between alpha releases ([CHANGELOG](https://github.com/embeddedci-com/pcb-router/blob/main/CHANGELOG.md)).
+- `route.json` keys may still change between releases before 1.0 ([CHANGELOG](https://github.com/embeddedci-com/pcb-router/blob/main/CHANGELOG.md)).
 
 ## How to use it
 

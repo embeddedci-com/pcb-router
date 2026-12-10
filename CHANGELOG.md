@@ -1,10 +1,14 @@
 # Changelog
 
-pcb-router follows [semantic versioning](https://semver.org) from 1.0. Until then (alpha and beta),
+pcb-router follows [semantic versioning](https://semver.org) from 1.0. Until then,
 `route.json` keys and defaults may change between releases; `pcb-router check` names keys it no longer
 knows, and a config written for a newer format (`"version"`) is refused with a message.
 
 ## Unreleased
+
+## 0.1.0
+
+The first release that is not an alpha. Breaking `route.json` changes before 1.0 are still possible; `pcb-router check` names them.
 
 - Differential pairs: new key `pair_crossover` (default `false`; top level or per stage), issue #3. When P and N
   swap sides between the ends, the pair is routed together with a via crossover instead of falling back to two
