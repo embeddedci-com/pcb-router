@@ -107,8 +107,10 @@ def apply_spec(cfg, board, netclass):
     if not pols:
         return None
     names = {s['net'] for L, shp in board['shapes'].items() for s in shp if s['k'] != 'poly' and s.get('net')}
+    # a net locked in one stage but let go in another was ripped and routed again there: its board copper must go,
+    # so only a net every stage locks stays whole
     return {'nets': sorted({n for p in pols for n in names if p.net_ok(n)}),
-            'locked_nets': sorted({n for p in pols for n in names if p.locked_net(n)}),
+            'locked_nets': sorted({n for n in names if all(p.locked_net(n) for p in pols)}),
             'honor_locked': all(p.S['honor_locked'] for p in pols)}
 
 
