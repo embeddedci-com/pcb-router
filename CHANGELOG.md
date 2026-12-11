@@ -6,6 +6,13 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 
 ## Unreleased
 
+## 0.1.2
+
+- Fixed: with `rip_existing` over several stages, a net that one stage locked but another ripped and routed again
+  kept its old board track beside the new route. Only a net that every stage locks keeps its track now.
+- Fixed: a stage without `rip_existing` brought back the board tracks an earlier `rip_existing` stage had ripped
+  (in its model and in the final check). Each stage's rips now hold under that stage's own `rip_existing`.
+
 ## 0.1.1
 
 - `pair_crossover`: when no crossover fits, the reason names each form that was tried (`at a layer change: ...;
