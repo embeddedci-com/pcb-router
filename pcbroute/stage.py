@@ -142,6 +142,30 @@ def attached(board, ref):
     return out
 
 
+def stage_policy(cfg, name, netclass=None):
+    """the rip_existing policy (ripup.Policy) of the stage called name, None when it has none (a result without a
+    stage of the config, such as a plain route, gets the config's own)"""
+    from .ripup import policy
+    st = next((s for s in cfg.get('stages', []) if s.get('name') == name), None)
+    return policy(cfg, st, netclass)
+
+
+def any_skip(skips):
+    """skip(shape, layer) that is true when one of skips is"""
+    return lambda s, L: any(f(s, L) for f in skips)
+
+
+def results_skips(results, cfg, netclass=None):
+    """one rip filter per result for the copper it ripped, each under the rip_existing of the stage that ripped it:
+    a later stage with another rip_existing (or none) must not bring back board tracks an earlier one ripped"""
+    out = []
+    for r in results:
+        rr = stage_rips(r)
+        if rr:
+            out.append(rip_fn(rr, stage_policy(cfg, r.get('stage'), netclass)))
+    return out
+
+
 def stage_rips(r):
     """rip rules a stage result carries for later stages and the apply step"""
     keep = set(r.get('rejoined', []))       # nets pulled in: only their listed items are ripped (auto_rip)
@@ -249,14 +273,15 @@ class Ctx:
         slotpads = {g.ref + '.' + s for g in self.groups for s in g.slots}
         # nets of this stage
         self.nets = self.select_nets()
-        rips = list(cfg.get('rip', [])) + list(stage.get('rip', [])) + list(stage.get('auto_rip', []))
+        own = list(cfg.get('rip', [])) + list(stage.get('rip', [])) + list(stage.get('auto_rip', []))
         if stage.get('rip_stage_nets', True):
-            rips.append({'nets': ['^' + re.escape(n) + '$' for n in self.nets if n not in self.pulled]})
-        for r in prev:          # original copper of nets routed by earlier stages stays ripped
-            rips += stage_rips(r)
+            own.append({'nets': ['^' + re.escape(n) + '$' for n in self.nets if n not in self.pulled]})
+        rips = own + [x for r in prev for x in stage_rips(r)]
         from .ripup import policy
         self.existing = policy(cfg, stage, self.R.netclass)       # route.json rip_existing (None: board copper fixed)
-        base_skip = rip_fn(rips, self.existing)
+        # original copper of nets routed by earlier stages stays ripped, as each of those stages' rip_existing let
+        # it go (this stage's own may be off)
+        base_skip = any_skip([rip_fn(own, self.existing)] + results_skips(prev, cfg, self.R.netclass))
         # nets that lose copper here (named items, or a net pattern): their terminals come from what is left
         # in the model (build_terms); every other net goes by KiCad's list of this very board
         pats = [re.compile(x) for r in rips for x in r.get('nets', [])]

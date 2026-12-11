@@ -202,7 +202,10 @@ def context(cfg, results):
     for mv in all_moves(cfg, results):
         move_part(board, mv['ref'], mv['dx'], mv['dy'], mv.get('rot', 0))
     apply_assign(board, assigns_of(results))
-    return board, rip_fn(all_rips(cfg, results)), R
+    # the results' rips under their stages' rip_existing: board tracks a stage ripped are gone here too
+    from .stage import any_skip, results_skips
+    fixed = list(cfg.get('rip', [])) + [x for st in cfg['stages'] for x in st.get('rip', [])]
+    return board, any_skip([rip_fn(fixed)] + results_skips(results, cfg, R.netclass)), R
 
 
 def legalize_results(cfg, results, idxs, tag):

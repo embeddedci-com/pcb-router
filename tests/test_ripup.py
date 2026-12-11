@@ -129,6 +129,20 @@ def test_apply_spec(tmp_path):
     assert spec == {'nets': ['V'], 'locked_nets': ['A'], 'honor_locked': True}
 
 
+def test_apply_spec_a_net_locked_in_one_stage_but_ripped_in_another(tmp_path):
+    """stage one locks V, stage two rips it and routes it again: the apply step must take V's old track, else it
+    stays beside the new route. A net every stage locks stays."""
+    cfg, b = build(tmp_path)
+    from pcbroute.rules import Rules
+    nc = Rules(cfg['project']).netclass
+    st1 = dict(stage(['^A$'], rip_existing={'all': True, 'locked': '^V$'}), name='one')
+    st2 = dict(stage(['^V$'], rip_existing={'all': True}), name='two')
+    spec = ripup.apply_spec(dict(cfg, stages=[st1, st2]), b, nc)
+    assert spec['nets'] == ['A', 'V'] and spec['locked_nets'] == []
+    st2 = dict(st2, rip_existing={'all': True, 'locked': '^V$'})
+    assert ripup.apply_spec(dict(cfg, stages=[st1, st2]), b, nc)['locked_nets'] == ['V']
+
+
 # ---- the flagged nets -----------------------------------------------------------------------------------------------
 def test_flagged_from_reports():
     em = {'nets': {'V': {'xtalk_over': True, 'aggressor': 'A'}, 'A': {'xtalk_over': False}}}
@@ -193,6 +207,19 @@ def test_default_keeps_the_board_tracks(tmp_path):
     assert len(board_tracks(ctx, 'V')) == 1                 # the stage net's own board track stays in the model
     ctx = Ctx(dict(cfg, rip_existing=True), stage(['^V$']), [])
     assert board_tracks(ctx, 'V') == [] and len(board_tracks(ctx, 'A')) == 1      # A is not a stage net
+
+
+def test_a_stage_without_rip_existing_keeps_earlier_stages_rips(tmp_path):
+    """stage one (rip_existing) ripped V's board track; stage two has rip_existing off: its model must not bring
+    that track back"""
+    cfg, b = build(tmp_path)
+    one = dict(stage(['^V$'], rip_existing=True), name='one')
+    two = dict(stage(['^A$'], rip_existing=False), name='two')
+    cfg = dict(cfg, stages=[one, two])
+    prev = [{'stage': 'one', 'nets': ['V'], 'segs': {}, 'vias': {}, 'stubs': []}]
+    ctx = Ctx(cfg, two, prev)
+    assert board_tracks(ctx, 'V') == []                     # gone, as stage one left it
+    assert len(board_tracks(ctx, 'A')) == 1                 # two's own net: board copper fixed without rip_existing
 
 
 def test_reroutes_a_track_out_of_a_keepout(tmp_path):
