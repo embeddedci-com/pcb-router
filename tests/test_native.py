@@ -275,3 +275,23 @@ def test_own_cost_leaves_the_history_alone(tmp_path):
     for box in [(0, 60, 0, 80), r.full]:
         r._search('S0', S, T, 0.5, box)
         assert (r.Hc == before).all()
+
+
+@need_native
+def test_transition_cost_parity():
+    rng = np.random.default_rng(271)
+    for nl in (2, 3, 5):
+        FB, U, H, LF, DM, VM, S, T = grid_case(rng, nl=nl, block=0, usage=0)
+        mask = rng.random((nl * (nl - 1) // 2, 32, 44)) < 0.7
+        args = (FB, U, H, LF, DM, VM, True, 6., S, *T.T.copy(), 0., 0.35, 1., False, mask[:, 1:31, 2:42], 18.)
+        assert np.array_equal(NAT.astar(*args), _astar(*args))
+
+
+def test_no_intermediate_hop_on_one_barrel():
+    FB, U, H, LF, DM, VM, _, _ = grid_case(np.random.default_rng(5), nl=3, ny=1, nx=1, flat=True, block=0, usage=0)
+    VM[:] = True
+    mask = np.array([False, True, False]).reshape(3, 1, 1)
+    args = (FB, U, H, LF, DM, VM, True, 6., np.array([[0, 0, 0]]), np.array([2]),
+            np.array([0]), np.array([0]), 0., 0., 1., False, mask, 24.)
+    for search in (_astar, native.astar):
+        assert search(*args).tolist() == [[0, 0, 0], [2, 0, 0]]

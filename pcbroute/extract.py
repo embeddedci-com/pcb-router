@@ -6,7 +6,7 @@ import pcbnew, sys, os, json
 b = pcbnew.LoadBoard(sys.argv[1]); M = 1e6
 cu = [b.GetLayerName(l) for l in b.GetEnabledLayers().CuStack()]
 lid = {n: b.GetLayerID(n) for n in cu}
-o = {'version': 7, 'layers': cu, 'shapes': {L: [] for L in cu}, 'pads': [], 'zones': [], 'keepouts': [], 'footprints': []}
+o = {'version': 8, 'layers': cu, 'shapes': {L: [] for L in cu}, 'pads': [], 'zones': [], 'keepouts': [], 'footprints': []}
 
 
 def poly(ps):
@@ -74,8 +74,9 @@ def _track_key(t):
 for t in sorted(b.GetTracks(), key=_track_key):
     if t.GetClass() == 'PCB_VIA':
         x, y = t.GetPosition().x / M, t.GetPosition().y / M
+        through = t.IsOnLayer(lid[cu[0]]) and t.IsOnLayer(lid[cu[-1]])
         for L in cu:
-            o['shapes'][L].append({'k': 'circ', 'x': x, 'y': y, 'r': t.GetWidth(pcbnew.F_Cu) / M / 2, 'net': t.GetNetname(), 'ref': 'via',
+            o['shapes'][L].append({'k': 'circ', 'through': through, 'x': x, 'y': y, 'r': t.GetWidth(pcbnew.F_Cu) / M / 2, 'net': t.GetNetname(), 'ref': 'via',
                                    'locked': t.IsLocked()})
             o['shapes'][L].append({'k': 'circ', 'x': x, 'y': y, 'r': t.GetDrillValue() / M / 2, 'net': t.GetNetname(), 'ref': 'hole',
                                    'locked': t.IsLocked()})

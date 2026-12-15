@@ -322,7 +322,7 @@ const KEEP_CELLS: usize = 1 << 24; // scratch kept between calls: 16M cells (~40
 #[allow(clippy::too_many_arguments)]
 fn astar_core(
     gr: &Grid, h: &ArrayView3<f32>, lf: &[f64], dm: &[f64], viacost: f64, src: &[i64], tl: &[i64], tj: &[i64], ti: &[i64],
-    pres: f64, turn: f64, w: f64,
+    pres: f64, turn: f64, w: f64, breaks: Option<ArrayView3<bool>>, penalty: f64,
 ) -> Vec<i64> {
     let (nl, ny, nx) = (gr.nl, gr.ny, gr.nx);
     let plane = ny * nx;
@@ -386,7 +386,8 @@ fn astar_core(
                     heap.push(Entry { f: ng + w * heur.h(j + DJ[k], i + DI[k]), g: ng, s: c2 as u32 }, &mut sc.nodes);
                 }
             }
-            if gr.via_here(j, i) {
+            // No second transition on the same barrel to bypass the return penalty.
+            if gr.via_here(j, i) && (breaks.is_none() || d0 >= 0 || nd.came == NONE) {
                 // a through via occupies its cell on every layer: it pays for (and in hard mode is stopped by)
                 // the use of that cell on all of them
                 let (ju, iu) = (j as usize, i as usize);
@@ -396,7 +397,13 @@ fn astar_core(
                         continue;
                     }
                     let c2 = (l2 * ny + ju) * nx + iu;
-                    let ng = gs + viacost * (1.0 + h[(l2, ju, iu)] as f64) * (1.0 + pres * uv);
+                    let mut ng = gs + viacost * (1.0 + h[(l2, ju, iu)] as f64) * (1.0 + pres * uv);
+                    if let Some(ref mask) = breaks {
+                        let hi = l.max(l2);
+                        if mask[(hi * (hi - 1) / 2 + l.min(l2), ju, iu)] {
+                            ng += penalty;
+                        }
+                    }
                     if !bit(&sc.closed, c2) && ng < sc.g(c2) - 1e-9 {
                         sc.set(c2, ng, s, -1);
                         heap.push(Entry { f: ng + w * heur.h(j, i), g: ng, s: c2 as u32 }, &mut sc.nodes);
@@ -601,20 +608,27 @@ fn grid<'a>(
 /// `astar._astar` with the same arguments and result: the path as an (n, 3) int64 array of (layer, j, i)
 /// cells from a source to a target, (0, 3) when no target is reachable
 #[pyfunction]
-#[pyo3(signature = (fb, u, h, lf, dm, vm, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w=1.0, hard=false))]
+#[pyo3(signature = (fb, u, h, lf, dm, vm, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w=1.0, hard=false, breaks=None, penalty=0.0))]
 #[allow(clippy::too_many_arguments)]
 fn astar<'py>(
     py: Python<'py>, fb: PyReadonlyArray3<'py, u8>, u: PyReadonlyArray3<'py, f32>, h: PyReadonlyArray3<'py, f32>,
     lf: PyReadonlyArray1<'py, f64>, dm: PyReadonlyArray2<'py, f64>, vm: PyReadonlyArray2<'py, bool>, usevia: bool,
     viacost: f64, src: PyReadonlyArray2<'py, i64>, tgt_l: PyReadonlyArray1<'py, i64>, tgt_j: PyReadonlyArray1<'py, i64>,
     tgt_i: PyReadonlyArray1<'py, i64>, pres: f64, turn: f64, w: f64, hard: bool,
+    breaks: Option<PyReadonlyArray3<'py, bool>>, penalty: f64,
 ) -> PyResult<Bound<'py, PyArray2<i64>>> {
     let (gr, src, tl, tj, ti) = grid(&fb, &u, &vm, usevia, &src, &tgt_l, &tgt_j, &tgt_i, hard)?;
     if h.shape() != u.shape() || lf.len() < gr.nl || dm.shape()[0] < gr.nl || dm.shape()[1] != 8 {
         return Err(PyValueError::new_err("h must be shaped as u, lf (layers,), dm (layers, 8)"));
     }
     let (h, lf, dm) = (h.as_array(), slice(lf.as_slice(), "lf")?, slice(dm.as_slice(), "dm")?);
-    let p = py.allow_threads(|| astar_core(&gr, &h, lf, dm, viacost, src, &tl, &tj, &ti, pres, turn, w));
+    let mask = breaks.as_ref().map(|b| b.as_array());
+    if let Some(ref b) = mask {
+        if b.dim() != (gr.nl * gr.nl.saturating_sub(1) / 2, gr.ny, gr.nx) {
+            return Err(PyValueError::new_err("expected a return mask per unordered layer pair"));
+        }
+    }
+    let p = py.allow_threads(|| astar_core(&gr, &h, lf, dm, viacost, src, &tl, &tj, &ti, pres, turn, w, mask, penalty));
     let n = p.len() / 3;
     PyArray1::from_vec(py, p).reshape([n, 3])
 }
@@ -637,6 +651,6 @@ fn pcbroute_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(astar, m)?)?;
     m.add_function(wrap_pyfunction!(reach, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    m.add("ABI", 1)?; // pcbroute/native.py checks it: bump when a signature changes
+    m.add("ABI", 2)?; // pcbroute/native.py checks it: bump when a signature changes
     Ok(())
 }

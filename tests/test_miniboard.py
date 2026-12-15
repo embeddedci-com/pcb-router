@@ -412,6 +412,8 @@ def test_power_pad_with_no_via_room_joins_a_plane_connected_pad(tmp_path):
     open(cfg['board_json'], 'w').write(json.dumps(b))
     st = planes_stage(); st['fanout']['refs'] = '^(U1|C2)$'
     ctx = Ctx(cfg, st, [])
+    restricted = Ctx(dict(cfg, net_layers={'^GND$': ['F.Cu']}), st, [])
+    assert restricted.r.netlay['GND'] == {'F.Cu'}
     assert 'GND' in ctx.fan_terms
     T = ctx.fan_terms['GND']
     assert any(abs(x - 12.0) < 1e-6 and abs(y - 8.0) < 1e-6 for (L, x, y) in T[0])        # C1.1 is a target

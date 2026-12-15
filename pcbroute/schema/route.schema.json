@@ -2208,15 +2208,16 @@
        "xtalk": {"type": "number", "description": "crosstalk budget as a victim: the largest near- or far-end crosstalk as a fraction of an aggressor's swing (0.05 = 5 %)"},
        "current_a": {"type": "number", "description": "current the nets carry, A rms: at least the IPC-2152 width for it"},
        "dt_c": {"type": "number", "description": "allowed temperature rise for current_a, C (default 10)"},
-       "return": {"type": "number", "description": "weight of the return-path costs (plane gaps, loop area) for these nets (default 1; 0 turns them off)"}}}},
+       "return": {"type": "number", "description": "weight of the return-path costs (plane gaps, layer changes, loop area) for these nets (default 1; 0 turns them off)"}}}},
     "default_rise_ns": {"type": "number", "description": "rise time of nets without a class, ns (default 1)"},
     "xtalk_weight": {"type": "number", "description": "scale of the crosstalk cost (default 1)"},
     "detour_mm": {"type": "number", "description": "detour, mm, worth a victim's whole crosstalk budget (default 10)"},
+    "transition_cost": {"type": "number", "minimum": 0, "description": "added cost per layer change without a shared plane or compatible stitching via, times the edge weight (default 12, 0 disables)"},
     "gap_cost": {"type": "number", "description": "cost per cell over a gap in the reference plane, times the net's edge weight (default 8)"},
     "loop_weight": {"type": "number", "description": "cost per cell per mm of height over the plane (loop area), times the edge weight (default 2)"},
     "escalate": {"type": "number", "description": "a net over budget after a pass: its crosstalk weight times this (default 1.5)"},
     "patience": {"type": "integer", "description": "stop once legal and the electrical score has not improved for this many passes (default 8)"},
-    "stitch_mm": {"type": "number", "description": "a layer change between different reference planes needs a ground or power via within this distance, mm (default 1)"},
+    "stitch_mm": {"type": "number", "minimum": 0, "description": "maximum distance in mm to a through via on the same reference net covering both planes (default 1)"},
     "cut_mm": {"type": "number", "description": "coupling is counted up to this centre distance, mm (default 1.5)"},
     "track_clearance": {"type": "number", "description": "clearance of other nets' tracks cut into a plane, mm (default 0.2)"}
    }

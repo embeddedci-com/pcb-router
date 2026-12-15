@@ -353,12 +353,7 @@ class Ctx:
         vre = stage.get('vias', 'none')
         for n in self.nets:
             allowv = vre == 'all' or (isinstance(vre, list) and any(re.search(x, n) for x in vre))
-            lay = self.layers
-            # the board-wide limits (an RF net on the outer layers only) hold in every stage, hotspot re-routes
-            # too; a stage's own net_layers comes after and may narrow them further
-            for rx, ls in list(cfg.get('net_layers', {}).items()) + list(stage.get('net_layers', {}).items()):
-                if re.search(rx, n):
-                    lay = ls
+            lay = self.allowed_layers(n)
             wl = impedance(cfg, stage, n)[0]
             if not wl and self.em is not None:
                 from .emaware import layer_widths
@@ -613,6 +608,17 @@ class Ctx:
                     return False
             return orig(x, y, net, *a, **kw)
         self.m.via_ok = via_ok
+
+    def allowed_layers(self, net):
+        """Apply all layer limits to both normal routing and fanout retries."""
+        layers = self.layers
+        for rules in (self.cfg, self.st):
+            for rx, allowed in rules.get('net_layers', {}).items():
+                if re.search(rx, net):
+                    layers = [layer for layer in layers if layer in allowed]
+        if not layers:
+            raise ValueError('stage %s: net_layers leaves no allowed layers for %s' % (self.st['name'], net))
+        return layers
 
     def stage_layers(self):
         ly = self.st.get('layers', self.cfg['layers'])
@@ -930,7 +936,7 @@ class Ctx:
                     if any(math.hypot(q['x'] - p['x'], q['y'] - p['y']) < reach for p in ps):
                         anchors[(q['x'], q['y'])] = [L for L in q['layers'] if L in self.layers]
             rw = fo.get('route_width', min(0.25, max(0.15, self.R.width(net))))
-            self.r.set_net(net, rw, self.layers, fo.get('route_vias', True))
+            self.r.set_net(net, rw, self.allowed_layers(net), fo.get('route_vias', True))
             maxlen = fo.get('max_fan_len', 1.5 * reach)
             G = self.m.G
             used = set(); usedp = set()
@@ -971,7 +977,7 @@ class Ctx:
                 # doesn't: on a test board a decap pad reached GND at 0.15 mm, not at 0.25). The net keeps that width in this stage
                 nw = fo.get('narrow_width', max(0.15, self.cfg.get('fab', {}).get('min_track', 0.1)))
                 if left and nw < rw - 1e-6:
-                    self.r.set_net(net, nw, self.layers, fo.get('route_vias', True))
+                    self.r.set_net(net, nw, self.allowed_layers(net), fo.get('route_vias', True))
                     got = 0
                     for p in left:
                         t = reach_via(p, vias, max(reach, fo.get('new_via_reach', 8.0)))
@@ -982,7 +988,7 @@ class Ctx:
                     if got:
                         log('  fanout: %s: %d pads join at %.2f mm (no way at %.2f)' % (net, got, nw, rw))
                     else:
-                        self.r.set_net(net, rw, self.layers, fo.get('route_vias', True))
+                        self.r.set_net(net, rw, self.allowed_layers(net), fo.get('route_vias', True))
                 else:
                     still = ['%s.%s' % (p['ref'], p['n']) for p in left]
                 if still:
@@ -1684,19 +1690,25 @@ def repair(ctx, stage, lg):
     def place(n):
         """route n hard against everything placed; keep it only when no net overlaps, in either direction
         (n's path may stay clear of the others while their paths run through n's wider copper or vias)"""
-        before = total()
         p = r.route_net(n, ctx.terms(n), 1e5)
         if p is None:
             return False
+        before = total()
         r.paths[n] = p; r.add_usage(n, p, +1)
         if r.conflicts(n) or total() > before:
             r.rip(n); return False
         return True
     best = (state_key(), {n: list(p) for n, p in saved.items()})      # never worse than before the repair
+    seen = set()
     for t in range(stage.get('repair_tries', 20)):
-        r.restore({n: p for n, p in saved.items() if n not in bad})
         order = list(bad)
         random.Random(t).shuffle(order)
+        if tuple(order) in seen:
+            continue
+        seen.add(tuple(order))
+        # Fixed routes and their usage stamps are identical in every trial.
+        for n in bad:
+            r.rip(n)
         fail = []
         for n in order:
             if not place(n):
@@ -1705,7 +1717,8 @@ def repair(ctx, stage, lg):
         if k < best[0]:
             best = (k, {n: list(p) for n, p in r.paths.items()})
         lg('  repair try %d failed %s' % (t, [f.split('/')[-1] for f in fail]))
-        if not fail:
+        # If nothing fit on the unchanged base, no other ordering can place a first net.
+        if not fail or len(fail) == len(order):
             break
     r.restore(best[1])
     # overlapping copper must not reach the board: rip the worst offenders until nothing overlaps

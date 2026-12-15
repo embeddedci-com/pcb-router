@@ -7,6 +7,9 @@
 #   pcb-router run route.json [--stages a,b] [--redo] [--resume] [--jobs N] [--no-finish] [--no-tidy]
 #   pcb-router apply route.json out.kicad_pcb         stages only, no finish rounds
 #   pcb-router zones route.json                       the working copy alone (zones, cleanup): DRC, PNG
+import tempfile
+from contextlib import nullcontext
+from contextvars import ContextVar
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, time, copy
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing as mp
@@ -62,17 +65,33 @@ def extract(cfg, board=None, bj=None, drc_known=None):
     if fresh:
         try:
             old = json.load(open(bj))
-            # version 7: pads' own clearances ('cl'); a json of an older extract is read again
-            fresh = old.get('version', 1) >= 7 and old.get('source', board) == board
+            # version 8: through-via flag for return paths; a json of an older extract is read again
+            fresh = old.get('version', 1) >= 8 and old.get('source', board) == board
         except Exception:
             fresh = False
     if not fresh:
         log('extracting', board)
-        r = subprocess.run([kpy(cfg), os.path.join(HERE, 'extract.py'), board, bj], capture_output=True, text=True)
-        if not os.path.exists(bj):
-            sys.exit('extract failed: ' + r.stderr[-2000:])
-        b = json.load(open(bj)); b['source'] = board; json.dump(b, open(bj, 'w'))
-    b = json.load(open(bj))
+        # Only publish a fresh, complete extraction. A previous board may occupy bj.
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(bj))) as td:
+            tmp = os.path.join(td, 'board.json')
+            r = subprocess.run([kpy(cfg), os.path.join(HERE, 'extract.py'), board, tmp], capture_output=True, text=True)
+            if r.returncode or not os.path.isfile(tmp):
+                sys.exit('extract failed (exit %d): %s' % (r.returncode, (r.stderr or r.stdout or 'no board JSON')[-2000:]))
+            try:
+                with open(tmp) as f:
+                    b = json.load(f)
+                if not (isinstance(b, dict) and b.get('version') == 8 and isinstance(b.get('layers'), list)
+                        and b['layers'] and isinstance(b.get('pads'), list) and isinstance(b.get('shapes'), dict)
+                        and all(isinstance(b['shapes'].get(layer), list) for layer in b['layers'])):
+                    raise ValueError('incomplete board data')
+            except (ValueError, TypeError, OSError) as e:
+                sys.exit('extract failed: %s' % e)
+            b['source'] = board
+            with open(tmp, 'w') as f:
+                json.dump(b, f)
+            os.replace(tmp, bj)
+    else:
+        b = old
     if cfg.get('drc', True) and drc_known and drc_known.get('raw_unconnected') is not None:
         # what the caller says is open wins over a list kept in the json: a trial names its own pair, and the
         # json of an earlier run or trial on the same board may hold another
@@ -341,6 +360,8 @@ def power_left(cfg, st, results, res, fixed):
     return [p for ps in power_pads_left(cfg, st, results, res).values() for p in ps if '%s.%s' % (p['ref'], p['n']) not in walled]
 
 
+# Keep imports, Numba specializations and native scratch warm across stages of one run.
+_WORKERS = ContextVar('routing_workers', default=None)
 _SCEN = {}      # scenario results of this run: (inputs key, init, seed) -> result
 
 
@@ -372,7 +393,9 @@ def run_scenarios(cfg, st, results, jobs, scen):
     if os.path.exists(sv):
         os.remove(sv)
     crashed = []
-    with ProcessPoolExecutor(max_workers=max(1, min(jobs, len(scen))), mp_context=mp.get_context('spawn')) as ex:
+    pool = _WORKERS.get()
+    with (nullcontext(pool) if pool is not None else
+          ProcessPoolExecutor(max_workers=max(1, min(jobs, len(scen))), mp_context=mp.get_context('spawn'))) as ex:
         futs = {ex.submit(run_scenario, cfg, st, results, i, s, os.path.join(logd, '%s_%s_%d.log' % (st['name'], i, s))): (i, s)
                 for i, s in scen}
         for f in futs:
@@ -601,9 +624,13 @@ def trial_setup(cfg, cur, d, net, name, fan=False, pair=None, width=None, rip=Fa
                                   if pair else '')
     if pair and len(label) > 160:
         label = label[:157] + '...'
-    c2 = dict(cfg, board=cur, board_json=os.path.join(cfg['out'], 'board_plain_%s.json' % name), stages=[finish_stage(cfg)],
+    # Trials are serial. Until one wins they share the same board geometry.
+    # Replace the open pairs from this trial's DRC even when the geometry is cached.
+    known = dict(d, raw_unconnected=[pair]) if pair else d
+    snapshot = 'board_plain_current.json' if known.get('raw_unconnected') is not None else 'board_plain_%s.json' % name
+    c2 = dict(cfg, board=cur, board_json=os.path.join(cfg['out'], snapshot), stages=[finish_stage(cfg)],
               rip=[], moves=[], groups=[])
-    extract(c2, drc_known=dict(d, raw_unconnected=[pair]) if pair else d)
+    extract(c2, drc_known=known)
     st = dict(c2['stages'][0], name='plain_%s' % name, seeds=[1], init=['keep'], fill_seeds=False, hotspots=False,
               unblock=False, via_spot_cost=0, feasibility=False, keep_way_auto=False, iters=40, escapes=[], reserve=[],
               rails_out=False)
@@ -962,6 +989,19 @@ def fix_courtyards(cfg, base):
 
 
 def run(cfg, a):
+    # Spawn starts workers on demand. Shutdown also runs for early returns and SystemExit.
+    limit = min(a.jobs, 61) if os.name == 'nt' else a.jobs
+    with ProcessPoolExecutor(max_workers=max(1, limit), mp_context=mp.get_context('spawn')) as pool:
+        token = _WORKERS.set(pool)
+        _SCEN.clear()
+        try:
+            return _run(cfg, a)
+        finally:
+            _WORKERS.reset(token)
+            _SCEN.clear()
+
+
+def _run(cfg, a):
     from .config import compile_config, check_config, implicit_local
     from .native import backend
     log('search kernels: %s' % backend())
@@ -1149,7 +1189,8 @@ def run(cfg, a):
     strict = None
     if gcfg is not False and (gcfg or {}).get('strict', True) and d is not None:
         strict = kdrc(final, cfg.get('project'), kcli(cfg), force=STRICT)      # the checks the project ignores, on
-    report['gate'] = gate(d, cfg, strict, ignored(cfg.get('project') or ''))
+    from .drc import LAST_ERROR
+    report['gate'] = gate(d, cfg, strict, ignored(cfg.get('project') or ''), strict_error=LAST_ERROR)
     if report['gate']:
         g = report['gate']
         log('DRC gate %s%s%s' % ('passed' if g['passed'] else 'FAILED: ' + '; '.join(g['failures']),
@@ -1308,7 +1349,7 @@ def report_md(rep):
         L += ['- ' + x for x in g['failures']]
         if g['open'] and g['passed']:
             L.append('Left open (fails the gate with drc_gate.unconnected): ' + '; '.join(g['open']))
-        if g.get('ignored'):
+        if g.get('ignored') and 'strict' in g:
             L.append('The project turns these KiCad checks off: %s. The gate ran them anyway (strict profile): %s.' % (
                 ', '.join(g['ignored']), ', '.join('%s %d' % (k, g.get('strict', {}).get(k, 0)) for k in g['ignored']
                                                    if k in STRICT_NAMES) or 'none of them in the strict profile'))

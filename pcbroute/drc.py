@@ -105,11 +105,22 @@ def drc(board, project, cli=KICAD_CLI, force=None):
             r = subprocess.run([cli, 'pcb', 'drc', '--format', 'json', '--severity-all', '--refill-zones', '-o', out,
                                 os.path.join(td, 'b.kicad_pcb')], capture_output=True, text=True)
             LAST_ERROR = (r.stderr or r.stdout or '').strip()[-2000:]
+            if r.returncode:
+                LAST_ERROR = 'exit %d: %s' % (r.returncode, LAST_ERROR)
+                return None
         except OSError as e:
             LAST_ERROR = str(e)
+            return None
         if not os.path.exists(out):
             return None
-        d = json.load(open(out))
+        try:
+            with open(out) as f:
+                d = json.load(f)
+            if not isinstance(d, dict) or not all(isinstance(d.get(k), list) for k in ('violations', 'unconnected_items')):
+                raise ValueError('incomplete DRC report')
+        except (ValueError, OSError) as e:
+            LAST_ERROR = '%s %s' % (e, LAST_ERROR)
+            return None
         board_spelling(d, board)
         res = []
         for u in d.get('unconnected_items', []):

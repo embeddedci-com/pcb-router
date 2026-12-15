@@ -12,6 +12,8 @@ to check the formulas (see [Accuracy](#accuracy)).
     {"name": "clocks", "netclass": "CLK", "z0": 50, "rise_ns": 0.4, "xtalk": 0.02, "return": 2},
     {"name": "5V feed", "nets": "^\\+5V_LOAD$", "current_a": 2.0, "dt_c": 10}
   ],
+  "transition_cost": 12,
+  "stitch_mm": 1.0,
   "default_rise_ns": 1.0
 }
 ```
@@ -25,10 +27,28 @@ to check the formulas (see [Accuracy](#accuracy)).
 | fixed copper | the copper that stays in the stage (the board's own tracks, earlier stages) counts too: a routed net pays for running next to a fixed aggressor or victim, and a victim over budget next to fixed copper is routed again. To move existing tracks, see `rip_existing` in config.md |
 | rip-up | after each pass, the victims over budget and their worst aggressors are routed again with a higher weight (`escalate`), the way PathFinder treats overlaps. A pass with fewer overlaps always wins; among legal passes, the one with less crosstalk over budget. The stage stops once it is legal and the electrical score has not improved for `patience` passes |
 | return path | a cell over a gap or split in the reference plane costs `gap_cost`, and every cell costs `loop_weight` per mm of height over its plane (loop area, a stand-in for radiation). Both scale with the net's edge rate (1 at 1 ns) and its class's `return` weight |
+| layer changes | A* adds `transition_cost` (default 12) times the same edge and class weight when a signal via has no modeled return path. Set it to 0 to disable only this cost. |
 | report | report.md "Electrical" and `electrical.json`: per net its impedance per layer, worst crosstalk and the aggressor, DC resistance, return-path breaks, loop area and the current check |
 
 `pcb-router em-check <board> --config route.json [--nets REGEX]` gives the same report for any board, routed by
 hand or not.
+
+## Layer changes
+
+At each candidate via, the search compares the nominal reference layers on the two sides.
+A shared physical plane with copper at that location provides a return path, even when it is
+above one trace and below the other. For two separate planes, the search looks for the same
+reference net on both at the signal via and at a fixed through via within `stitch_mm` (1 mm
+by default, measured on the grid). A GND via can connect two GND planes. It cannot bridge
+GND and +3V3. The model gives no credit for capacitors or blind and buried stitches.
+
+The cost is a preference. The router can still take a penalized transition. It places no
+additional stitches for this cost. The search uses zone outlines and fixed copper at the
+stage, including earlier routes. It skips this cost when it detects no planes. Differential
+pairs use the higher return weight after edge scaling at the centre line. Check the final
+geometry of each member separately in `electrical.json`. Each via break includes the
+reference nets and distance to a compatible stitch, or `null` if none was found.
+Use the layout reference checks on refilled copper to inspect plane splits and voids.
 
 ## Classes
 
@@ -57,7 +77,7 @@ are neither.
 | crosstalk | NEXT = (Lm/L + Cm/C) / 4, growing with the coupled length up to v tr / 2; FEXT = len / (v tr) (Cm/C - Lm/L) / 2 (negative on a microstrip, zero in a stripline). Same-layer neighbors only, up to `cut_mm` |
 | resistance | copper at 20 C, 1.724e-8 ohm m; vias as a 25 um plated barrel through the board |
 | current | IPC-2152 curve fit, A (sq mil) = (117.555 dT^-0.913 + 1.15) I^(0.84 dT^-0.108 + 1.159), the same for inner and outer layers, no plane credit (conservative) |
-| loop area | length x height over the plane, plus (gap run)^2 / 2 per gap crossing, plus (distance to the nearest ground or power via) x depth at a via between different planes with none within `stitch_mm` |
+| loop area | length x height over the plane, plus (gap run)^2 / 2 per gap crossing, plus (distance to the nearest compatible stitch, or a 10 mm estimate when none is known) x depth at a via between different planes with none within `stitch_mm` |
 
 ## Accuracy
 

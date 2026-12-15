@@ -8,7 +8,7 @@
 import os
 from .astar import _astar, _reach
 
-ABI = 1         # the kernel signatures this module calls; pcbroute_native.ABI must match
+ABI = 2         # the kernel signatures this module calls; pcbroute_native.ABI must match
 
 
 def _load():
@@ -42,14 +42,14 @@ def _fallback(name, e):
         print('native %s refused a call, numba takes it (%r)' % (name, e), file=sys.stderr)
 
 
-def astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w=1.0, hard=False):
+def astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w=1.0, hard=False, breaks=None, penalty=0.0):
     """astar._astar: the cheapest path (weighted by w) from any source cell to any target, (n, 3) int64"""
     if _N is not None:
         try:
-            return _N.astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w, hard)
+            return _N.astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w, hard, breaks, penalty)
         except (TypeError, ValueError) as e:
             _fallback('astar', e)
-    return _astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w, hard)
+    return _astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w, hard, breaks, penalty)
 
 
 def reach(FB, U, VM, usevia, src, tgt_l, tgt_j, tgt_i, hard=False):

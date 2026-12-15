@@ -185,7 +185,11 @@ def _one(ctx, P, N):
     w, g = pair_rules(R, P, st)
     pseudo = 'pair:%s|%s' % (P, N)
     R._c[pseudo] = R.netclass(P)
+    if r.em is not None:
+        r.em.cl.pair(pseudo, P, N)
     lay = [L for L in r.layers if L in r.netlay.get(P, r.layers) and L in r.netlay.get(N, r.layers)]
+    if not lay:
+        return 'no common routing layer'
     # controlled impedance: track width and gap per layer (impedance rules); the centre line is as wide as
     # the widest layer's pair, and each layer's run is offset with its own width and gap
     from .stage import impedance

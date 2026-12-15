@@ -17,12 +17,13 @@
 # The reference planes are the zone outlines of power and ground nets, less the other nets' tracks on those
 # layers (KiCad's fill also leaves out pads, vias and thermal gaps: those holes are small and not modelled).
 import math, re
+from itertools import combinations
 import numpy as np
 
 from . import emodel as E
 
 NS = 1e-9
-DEFAULTS = {'default_rise_ns': 1.0, 'xtalk_weight': 1.0, 'detour_mm': 10.0, 'gap_cost': 8.0, 'loop_weight': 2.0,
+DEFAULTS = {'default_rise_ns': 1.0, 'xtalk_weight': 1.0, 'detour_mm': 10.0, 'gap_cost': 8.0, 'transition_cost': 12.0, 'loop_weight': 2.0,
             'escalate': 1.5, 'patience': 8, 'stitch_mm': 1.0, 'cut_mm': 1.5, 'track_clearance': 0.2}
 
 
@@ -56,6 +57,10 @@ class Classes:
             self._c[net] = next((c for rx, c in self.rx if (rx is not None and rx.search(net)) or
                                  (c.get('netclass') and c['netclass'] == nc)), None)
         return self._c[net]
+
+    def pair(self, pseudo, p, n):
+        """Match the centre line by its members, including anchored net regexes."""
+        self._c[pseudo] = self.of(max((p, n), key=self.edge))
 
     def rise(self, net):
         """rise time (s) of net as an aggressor"""
@@ -341,10 +346,49 @@ def geoms_from_board(board, planes, nets=None, power=None):
 
 
 def ground_vias(board, planes, power):
-    """(j, i) of every via of a power / ground net (stitching and return vias)"""
-    L0 = planes.copper[0]
-    return np.array([planes.ij(s['x'], s['y']) for s in board['shapes'].get(L0, [])
-                     if s.get('k') == 'circ' and s.get('ref') == 'via' and power(s.get('net', ''))], np.int64).reshape(-1, 2)
+    """Grid positions of fixed through vias, grouped by reference net."""
+    out = {}
+    for s in board['shapes'].get(planes.copper[0], []):
+        n = s.get('net')
+        if n and s.get('k') == 'circ' and s.get('ref') == 'via' and s.get('through', True) and power(n):
+            j, i = planes.ij(s['x'], s['y'])
+            if 0 <= j < planes.ny and 0 <= i < planes.nx:
+                out.setdefault(n, []).append((j, i))
+    return {n: np.asarray(v, np.int64) for n, v in out.items()}
+
+
+def _returns(P, a, b, vias):
+    """Possible return paths between two signal layers. Each needs coverage at the
+    signal via on both sides. A shared physical plane needs no stitch (None)."""
+    for x in filter(None, P.nominal(a)):
+        for y in filter(None, P.nominal(b)):
+            if x == y:
+                yield P.cov[x], P.cov[y], None
+                continue
+            for n in P.netcov[x].keys() & P.netcov[y].keys() & vias.keys():
+                u, v = P.netcov[x][n], P.netcov[y][n]
+                j, i = vias[n].T
+                ok = u[j, i] & v[j, i]
+                if ok.any():
+                    yield u, v, vias[n][ok]
+
+
+def transition_masks(P, layers, vias, stitch_mm):
+    """One boolean grid per unordered layer pair, shared across classes and search boxes."""
+    from scipy.ndimage import distance_transform_edt
+    nl = len(layers)
+    masks = np.ones((nl * (nl - 1) // 2, P.ny, P.nx), bool)
+    for hi, a in enumerate(layers):
+        for lo, b in enumerate(layers[:hi]):
+            mask = masks[hi * (hi - 1) // 2 + lo]
+            for u, v, points in _returns(P, a, b, vias):
+                if points is None:
+                    mask[u] = False
+                else:
+                    far = np.ones_like(mask)
+                    far[tuple(points.T)] = False
+                    mask[u & v & (distance_transform_edt(far) * P.g <= stitch_mm)] = False
+    return masks
 
 
 # ---- evaluation ---------------------------------------------------------------------------------------------
@@ -405,7 +449,7 @@ def return_path(geom, planes, gvias, stitch_mm):
     """return-path breaks and the loop-area estimate (mm^2) of one net:
     - gap: a run of cells with none of the layer's planes under it; the return current goes around it, which
       adds about (run length)^2 / 2 of loop area
-    - a via between layers with different reference planes (or plane nets) and no ground / power via within
+    - a via without a shared reference plane or a compatible stitching via within
       stitch_mm: the return current finds the nearest one; the loop grows by that distance times the depth
     - along the track: length times the height over its plane"""
     breaks = []; area = 0.0; unref = 0.0
@@ -430,16 +474,29 @@ def return_path(geom, planes, gvias, stitch_mm):
                 breaks.append({'kind': 'gap', 'layer': L, 'mm': round(ln, 2),
                                'at': [round(planes.x0 + planes.g * ic, 2), round(planes.y0 + planes.g * jc, 2)]})
                 area += ln * ln / 2; unref += ln
-    layers_of = {L for L in geom.cells}
+    if not any(planes.planar.values()):
+        return breaks, area, unref
+    layers_of = set(geom.cells)
     for j, i, ls in geom.vias:
         ls = ls or layers_of
         if len(ls) < 2:
             continue
-        refs = [frozenset(planes.refnet(L, j, i)) for L in sorted(ls, key=planes.copper.index) if L in planes.copper]
-        nomi = [tuple(planes.nominal(L)) for L in sorted(ls, key=planes.copper.index) if L in planes.copper]
-        if len(set(nomi)) <= 1 and len(set(refs)) <= 1:
-            continue        # the same planes on both sides: the return current stays on them
-        d = float(np.sqrt(((gvias - [j, i]) ** 2).sum(1)).min()) * planes.g if len(gvias) else float('inf')
+        used = sorted(ls & set(planes.copper))
+        if len(used) < 2:
+            continue
+        refs = [planes.refnet(L, j, i) for L in used]
+        # A branched via needs continuity between every pair of attached layers.
+        d = 0.0
+        for a, b in combinations(used, 2):
+            nearest = math.inf
+            for u, v, points in _returns(planes, a, b, gvias):
+                if not (0 <= j < planes.ny and 0 <= i < planes.nx and u[j, i] and v[j, i]):
+                    continue
+                if points is None:
+                    nearest = 0.0
+                    break
+                nearest = min(nearest, float(np.sqrt(((points - [j, i]) ** 2).sum(1).min())) * planes.g)
+            d = max(d, nearest)
         if d > stitch_mm:
             zs = [planes.stack.z(L) for L in ls if L in planes.copper]
             depth = max(zs) - min(zs) if zs else 0.0
@@ -456,7 +513,7 @@ def evaluate(geoms, planes, s, classes, nets=None, gvias=None, via_drill=0.2):
     tables = Tables(planes, planes.g, s['cut_mm'])
     cut = tables.cut
     xt = crosstalk(geoms, planes, tables, classes, nets, cut)
-    gvias = np.zeros((0, 2), np.int64) if gvias is None else gvias
+    gvias = {} if gvias is None else gvias
     out = {}
     for n in nets:
         G = geoms[n]; c = classes.of(n) or {}
@@ -532,7 +589,10 @@ class Loop:
         the board's tracks, earlier stages' results): aggressors and victims the nets being routed couple with"""
         r = self.r = router
         self.s = s; self.cl = classes; self.power = power
-        self.planes = Planes(board, stack, float(r.Xg[0, 0]), float(r.Yg[0, 0]), r.m.G, r.NY, r.NX, power, s['track_clearance'])
+        copper = dict(board, shapes=fixed['shapes']) if fixed is not None else board
+        self.planes = Planes(copper, stack, float(r.Xg[0, 0]), float(r.Yg[0, 0]), r.m.G, r.NY, r.NX, power, s['track_clearance'])
+        self._copper = copper  # stage fanout may still add fixed return vias before A*
+        self._breaks = None
         self.tables = Tables(self.planes, r.m.G, s['cut_mm']); self.cut = self.tables.cut
         self.nets = set(nets)
         self.fixed = {}             # net -> Geom of its fixed copper (only nets with an electrical class matter)
@@ -549,6 +609,17 @@ class Loop:
         self.best = None; self.since = 0; self.last = {}
         self.stats = {'over': [], 'passes': 0}
 
+    def transition_cost(self, net, box):
+        """Additive A* cost only on a layer change with a broken return path."""
+        penalty = self.s['transition_cost'] * self.cl.edge(net)
+        if penalty <= 0 or self.power(net) or not any(self.planes.planar.values()):
+            return None, 0.0
+        if self._breaks is None:
+            vias = ground_vias(self._copper, self.planes, self.power)
+            self._breaks = transition_masks(self.planes, self.r.layers, vias, self.s['stitch_mm'])
+        j0, j1, i0, i1 = box
+        return self._breaks[:, j0:j1, i0:i1], penalty
+
     # static part: return path and loop area, per net (its class), on the router layers
     def static(self, n):
         if n not in self._static:
@@ -564,7 +635,7 @@ class Loop:
                     A[k] += self.s['gap_cost'] * e * P.gap(L)
                     H = P.height(L)
                     # loop area per length is the height over the plane (mm): loop_weight per mm of height per cell
-                    A[k] += np.where(np.isfinite(H), self.s['loop_weight'] * e * H, 0.0).astype(np.float32)
+                    A[k] += self.s['loop_weight'] * e * np.where(np.isfinite(H), H, 0.0)
                 self._static[n] = A
         return self._static[n]
 

@@ -101,7 +101,7 @@ def read_stackup(path_or_text, copper=None):
         st = n; break
     if st is None:
         cu = copper or [sexpr.unquote(x[1]) if x[1].startswith('"') else x[1]
-                        for x in (root.one('layers') or []) if isinstance(x, list) and len(x) > 2 and x[2] == 'signal']
+                        for x in (root.one('layers') or []) if isinstance(x, list) and len(x) > 2 and x[2] in ('signal', 'power', 'mixed', 'jumper')]
         th = None
         g = root.one('general')
         if g is not None and g.one('thickness') is not None:

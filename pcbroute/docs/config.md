@@ -65,7 +65,7 @@ pins, and which layers the bus may use.
 | `decap` | true | after a run, check that every decoupling cap is still at the power pin it serves (report.md "Decoupling", `decap.json`; also `pcb-router decap-check`): `{"max_mm": 3, "bulk_mm": 8, "small_uf": 1}` and the regexes `cap_refs`, `ic_refs`, `choke_refs`, `ground`; `limits`: `[{"mm": 2, "nets": "1V3", "max_uf": 0.1}]`, a limit per supply, value (`max_uf`, `min_uf`) or ref, first match wins; `at_choke`: `"warn"` (a cap whose nearest supply pad is a choke or ferrite, past its limit from the IC pin, is a warning) or `"note"`; `false` turns it off |
 | `layout_rules` | none | rules for mixed-signal and RF boards per net class and region: keep-out regions, reference planes for single-ended fast nets, RF via fences, spacing between part groups, solid RF ground pads, silkscreen, courtyards, U.FL mating clearance, track widths, diff pairs; see [Layout rules](#layout-rules) |
 | `drc_gate` | on | KiCad DRC after routing as a gate: our shorts, crossings, dangling copper and clearance errors fail the run (exit code 3); see [Layout rules](#layout-rules) |
-| `electrical` | none | electrical awareness per net class: a target impedance (`z0`, the width per layer from the stack-up), a rise time, a crosstalk budget, a current (IPC-2152 width) and return-path costs. Routing costs, rip-up of nets over budget, and report.md "Electrical" (`electrical.json`; also `pcb-router em-check`). See [electrical.md](electrical.md) (`pcb-router docs electrical`) |
+| `electrical` | none | electrical awareness per net class: a target impedance (`z0`, the width per layer from the stack-up), a rise time, a crosstalk budget, a current (IPC-2152 width) and return-path costs for plane gaps, loop area and layer changes without a shared plane or nearby compatible stitch (`transition_cost`, `stitch_mm`). Routing costs, rip-up of nets over budget, and report.md "Electrical" (`electrical.json`; also `pcb-router em-check`). See [electrical.md](electrical.md) (`pcb-router docs electrical`) |
 | `rip_existing` | off | may the router rip up the tracks already on the board (default: they are fixed, only what a run routes itself is ripped up): `true` for every net, or `{"nets": [regex], "classes": [netclass], "flagged": ["em", "layout", "drc"]}`; KiCad's locked flag and `locked` nets stay. Also a stage key. See [Ripping up existing copper](#ripping-up-existing-copper) |
 | `rip`, `moves` | none | manual changes to the input: `{"nets": [regex], "region": [x0, y0, x1, y1]}`, `{"ref": "C5", "dx": 0.5, "dy": 0, "rot": 90}` (`rot` optional, degrees, turned about the footprint origin before the shift) |
 | `parts` | | see below |
@@ -361,7 +361,7 @@ Buses, fan-out entries and `finish` accept these. Their defaults are usually rig
 | key | meaning |
 |---|---|
 | `layer_cost` | `{layer: factor}` on the cost of every step |
-| `net_layers` | `{net regex: [layers]}` |
+| `net_layers` | `{net regex: [layers]}`. The router intersects the stage layers with every matching board and stage rule, including hotspot retries. An empty intersection is an error. |
 | `no_escape` | net regexes that get no escape via (e.g. a clock kept on the top layer) |
 | `cost_regions` | `[{"poly": [[x, y], ...], "cost": 6, "except": [poly], "layers": [...]}]` |
 | `novia` | `[poly]` where no via may go |

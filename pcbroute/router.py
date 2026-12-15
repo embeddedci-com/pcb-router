@@ -138,6 +138,8 @@ class Router:
     # ---- configuration ----------------------------------------------------
     def set_net(self, net, width=None, layers=None, vias=False, layer_widths=None):
         """layer_widths {layer: w}: a width per layer (controlled impedance); the stamps use the widest"""
+        if layers is not None and not layers:
+            raise ValueError('no allowed layers for %s' % net)
         self.netw[net] = width or self.m.R.width(net)
         if layer_widths:
             self.netwl[net] = dict(layer_widths)
@@ -600,6 +602,7 @@ class Router:
             ec = self.net_cost(net, box)
             if ec is not None:
                 Hc = np.ascontiguousarray(Hc + ec, np.float32)      # a new array: self.Hc stays as it is
+        breaks, penalty = self.em.transition_cost(net, box) if usev and self.em is not None else (None, 0.0)
         oc = self.own_cost.get(net)
         if oc is not None:
             C, V = oc
@@ -609,7 +612,7 @@ class Router:
             np.subtract.at(Hc, (C[:, 0], C[:, 1], C[:, 2]), V)     # restored below when Hc is self.Hc
         try:
             p = _astar(FB, U, Hc, self.LF, self.DM, VM, usev, float(self.viacost), S,
-                       T[:, 0].copy(), T[:, 1].copy(), T[:, 2].copy(), float(pres), float(self.turn), float(self.astar_w), hard)
+                       T[:, 0].copy(), T[:, 1].copy(), T[:, 2].copy(), float(pres), float(self.turn), float(self.astar_w), hard, breaks, penalty)
         finally:
             if oc is not None and off is None and Hc is self.Hc:
                 np.add.at(Hc, (C[:, 0], C[:, 1], C[:, 2]), V)
@@ -669,13 +672,15 @@ class Router:
         box = self.net_box(net, self.idx([q for t in terms for q in t]))
         tree = list(terms[0]); cells = []; rest = terms[1:]; vias = []
         while rest:
-            # the terminal nearest to the tree so far (arrays: the tree grows with every routed cell)
-            TP = np.array([(q[1], q[2]) for q in tree], np.float64)
+            if len(rest) > 1:
+                # The common two-terminal case needs no distance matrix.
+                TP = np.array([(q[1], q[2]) for q in tree], np.float64)
 
-            def dmin(t):
-                P = np.array([(q[1], q[2]) for q in t], np.float64)
-                return float(np.sqrt(((P[:, None, :] - TP[None, :, :]) ** 2).sum(-1).min()))
-            rest.sort(key=dmin); t = rest.pop(0)
+                def dmin(t):
+                    P = np.array([(q[1], q[2]) for q in t], np.float64)
+                    return float(np.sqrt(((P[:, None, :] - TP[None, :, :]) ** 2).sum(-1).min()))
+                rest.sort(key=dmin)
+            t = rest.pop(0)
             p = self.astar(net, tree, t, pres, box, vias)
             if p is None and vias:
                 # the spacing to the own vias depends on the path taken so far (costs), not only on the masks:
@@ -691,7 +696,10 @@ class Router:
                 if self.cache_dir:
                     self.found.setdefault(net, set()).add(ck or self.content_key(net, terms))
                 return None
-            cells += p; vias += self.via_cells(p)
+            cells += p
+            if not rest:
+                break
+            vias += self.via_cells(p)
             tree += [(self.layers[L], *self.m.cxy(j + self.cj0, i + self.ci0)) for L, j, i in p]
             tree += t
         if self.block:

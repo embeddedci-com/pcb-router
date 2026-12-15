@@ -163,8 +163,9 @@ def analyze(cfg, st, prev, res, lg=log):
         best = (_cost(bl, bus), bl, pts, None)
         # pads all on one outer layer: is the way without vias cheaper (vias block every layer)?
         pl = {tuple(q['layers']) for q in base.pads.get(n, [])}
-        if len(pl) == 1 and len(next(iter(pl))) == 1 and next(iter(pl))[0] in outer and not any(q['th'] for q in base.pads[n]):
-            L1 = next(iter(pl))[0]
+        single = next(iter(pl)) if len(pl) == 1 else ()
+        if len(single) == 1 and single[0] in outer and single[0] in rx.r.netlay[n] and not any(q['th'] for q in base.pads[n]):
+            L1 = single[0]
             w, lay, v, wl = rx.r.netw[n], set(rx.r.netlay[n]), rx.r.netvia[n], rx.r.netwl.get(n)
             rx.r.set_net(n, w, [L1], False, wl)
             p1 = rx.r.route_net(n, [[t for t in tt if t[0] == L1] for tt in rx.terms(n)], 0.0)
