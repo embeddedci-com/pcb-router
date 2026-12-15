@@ -10,7 +10,7 @@
 import tempfile
 from contextlib import nullcontext
 from contextvars import ContextVar
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, time, copy
+import argparse, hashlib, json, math, os, re, shutil, subprocess, sys, time, copy
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing as mp
 
@@ -872,6 +872,56 @@ def islands_worse(d, d2):
         bool(set(d2['unconnected_nets']) - set(d['unconnected_nets']))
 
 
+def trim_pours(cfg, cur, d, added, report):
+    """Remove redundant router tracks only if the refilled zone still provides
+    their full copper and KiCad reports no regression on any net."""
+    from . import boardedit as E
+    from .drc import drc, STRICT
+    from .stubs import covered_tracks
+    nxt = os.path.join(cfg['out'], 'routed_pours.kicad_pcb')
+    try:
+        # Straightening may rewrite pre-existing unlocked tracks. Never trim
+        # a net that arrived with its own routing.
+        with open(cfg['board_json']) as f:
+            src = json.load(f)
+        eligible = {z['net'] for z in src.get('zones', []) if z.get('net')}
+        eligible.difference_update(t['net'] for layer in src['shapes'].values() for t in layer if t.get('k') == 'seg')
+        if not eligible:
+            return cur, d
+        facts = E.layout_facts(cur, cfg)
+        mine = ours(added)
+        eligible.difference_update(E._length_nets(cur, cfg, facts))
+        tracks = covered_tracks(facts, (t for t in facts['tracks'] if t['net'] in eligible and mine(t)))
+        if not tracks:
+            return cur, d
+        E.check_paths(cur, nxt)
+        copy_project(cfg, nxt)
+        E._run('straighten_apply', {'board': cur, 'out': nxt, 'remove': [t['id'] for t in tracks], 'add': []}, cfg)
+        if len(covered_tracks(E.layout_facts(nxt, cfg), tracks)) != len(tracks):
+            log('keeping tracks whose pour changed during refill')
+            return cur, d
+        before, after = (drc(path, cfg['project'], kcli(cfg), force=STRICT) for path in (cur, nxt))
+        if before is None or after is None:
+            log('keeping tracks because strict DRC was unavailable')
+            return cur, d
+        u0, v0, _, _ = E._drc_counts(before)
+        u1, v1, _, _ = E._drc_counts(after)
+        if u1 - u0 or v1 - v0:
+            log('keeping tracks because DRC got worse after refill')
+            return cur, d
+        d2 = drc_summary(cfg, nxt, added)
+        if d2 is None or islands_worse(d, d2) or compare_returns(cfg, cur, d, nxt, d2) > 0:
+            return cur, d
+    except (E.EditError, OSError, subprocess.SubprocessError) as exc:
+        log('keeping tracks because pour verification failed: %s' % exc)
+        return cur, d
+    length = sum(math.dist(t['a'], t['b']) for t in tracks)
+    report['rounds'].append({'board': nxt, 'drc': d2, 'dangling': [], 'cleanup': True})
+    report.setdefault('tidy', {})['covered_mm'] = round(length, 2)
+    log('removed %d tracks (%.1f mm) fully covered by their refilled pours' % (len(tracks), length))
+    return nxt, d2
+
+
 def straighten_step(cfg, cur, d, added, report):
     """finish.straighten: fewer, straighter tracks on the cleaned-up board (straighten.py). The router's own locked
     copper (bus stages) is straightened too, the user's locked tracks are not; KiCad's DRC puts back every net that
@@ -1196,6 +1246,9 @@ def _run(cfg, a):
             checkpoint('cleanup', rounds)
     if tidy and step != 'straighten' and d is not None and cfg.get('finish', {}).get('straighten', True) is not False:
         cur, d = straighten_step(cfg, cur, d, added, report)
+        stubs = cfg.get('finish', {}).get('stubs', True)
+        if stubs is not False and (not isinstance(stubs, dict) or stubs.get('pour', True)):
+            cur, d = trim_pours(cfg, cur, d, added, report)
         if rounds:
             checkpoint('straighten', rounds)
     if report.get('tidy', {}).get('before'):

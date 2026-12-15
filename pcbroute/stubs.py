@@ -315,3 +315,26 @@ def _merge(N, segs, out):
 
 def _far(e, p):
     return math.hypot(e[0] - p[0], e[1] - p[1]) > EPS
+
+
+def covered_tracks(facts, tracks):
+    """Straight segments whose entire copper, including both round ends, is
+    inside one filled island of their own net. Keep a margin for rounding."""
+    from shapely.geometry import LineString
+    fills = _fill(facts)
+    vias = {}
+    for v in facts['vias']:
+        vias.setdefault(v['net'], []).append(v)
+    out = []
+    for t in tracks:
+        islands = fills.get((t['net'], t['layer']))
+        if not islands or t.get('arc') or not t.get('id') or t['a'] == t['b']:
+            continue
+        # Keep short links that centre the end of a longer track on a via.
+        if any(max(math.dist((v['x'], v['y']), t[k]) for k in ('a', 'b')) <= v['r'] + t['w'] / 2 + EPS
+               for v in vias.get(t['net'], ())):
+            continue
+        line = LineString([t['a'], t['b']])
+        if any(g.contains(line) and g.boundary.distance(line) > t['w'] / 2 + EPS for g in islands):
+            out.append(t)
+    return out

@@ -6,6 +6,8 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 
 ## 0.1.3
 
+- Tidy-up removes router-added tracks that are entirely covered by a same-net pour.
+  It checks coverage again after refill and keeps the previous board if connectivity or strict DRC worsens.
 - Clearance masks now account for stricter net classes even behind two nearer obstacles. This
   applies to tracks, vias, narrow regions and cached search windows.
 - Plane fanout keeps the configured pad limit when it moves shared vias and routes fallback
