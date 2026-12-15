@@ -73,4 +73,5 @@ def via_free_coarse(m, net, j0, nj, i0, ni):
     for L in m.layers + [OTHER]:
         D1, N1, D2, N2 = m.F[L]
         _via_layer(ok, D1, N1, D2, N2, m.CL, n, c, h, M, m.NKC, need, j0, i0)
+        m.apply_margin(ok, L, n, m.via_dia, (slice(j0, j0 + 2 * nj, 2), slice(i0, i0 + 2 * ni, 2)), via=True)
     return ok

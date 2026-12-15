@@ -1,7 +1,7 @@
 # freemask.py : Model.free for many nets of the same width and clearance, from one shared mask
 #
 # free(L, net, w) depends on the net in two ways: its clearance (shared by every net of its netclass) and the
-# points whose nearest or second-nearest copper is the net's own (field N1 or N2, or the zone field, equal to
+# points whose nearest or second-nearest copper is the net's own (field N1 or N2, clearance owner or zone field equal to
 # its id). Away from the net's own copper the mask is the same for every net of the class: the mask of a net
 # that has no copper at all. So that mask is computed once per (layer, width, clearance) and each net's mask
 # is a copy of it with the tiles that hold its own copper computed exactly. The arithmetic is Model.free's
@@ -17,12 +17,12 @@ T = 32          # tile side in fine points
 
 
 @njit(cache=True)
-def _tile_nets(N1, N2, NZ, hasz, T):
-    """(net ids, tile numbers): every tile where a net appears in N1, N2 or (hasz) NZ, each pair once"""
+def _tile_nets(N1, N2, NZ, hasz, owner, extra, T):
+    """(net ids, tile numbers): every tile where a net appears in N1, N2, the margin owner or NZ, each pair once"""
     NY, NX = N1.shape
     ty = (NY + T - 1) // T; tx = (NX + T - 1) // T
     ids = []; tiles = []
-    buf = np.empty(3 * T * T, np.int32)
+    buf = np.empty(4 * T * T, np.int32)
     for a in range(ty):
         for b in range(tx):
             k = 0; last = -1
@@ -34,6 +34,10 @@ def _tile_nets(N1, N2, NZ, hasz, T):
                     v = N2[j, i]
                     if v != last:
                         buf[k] = v; k += 1; last = v
+                    if extra:
+                        v = owner[j, i]
+                        if v != last:
+                            buf[k] = v; k += 1; last = v
                     if hasz:
                         v = NZ[j, i]
                         if v != last:
@@ -70,7 +74,7 @@ class FreeMasks:
         if L in m.FZ:
             D, N = (a[sl] for a in m.FZ[L])
             f &= (N == n) | (D >= w / 2 + c + m.M)
-        return f
+        return m.apply_margin(f, L, n, w, sl)
 
     def _tiles(self, L):
         """net id -> array of tile numbers holding its copper on L (CSR)"""
@@ -78,7 +82,8 @@ class FreeMasks:
         if v is None:
             m = self.m; D1, N1, D2, N2 = m.F[L]
             NZ = m.FZ[L][1] if L in m.FZ else N1
-            ids, tiles = _tile_nets(N1, N2, NZ, L in m.FZ, T)
+            owner = m.margins[L][1] if L in m.margins else N1
+            ids, tiles = _tile_nets(N1, N2, NZ, L in m.FZ, owner, L in m.margins, T)
             o = np.argsort(ids, kind='stable'); ids = ids[o]; tiles = tiles[o]
             v = self.index[L] = (ids, tiles)
         return v

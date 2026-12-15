@@ -6,7 +6,7 @@ import pcbnew, sys, os, json
 b = pcbnew.LoadBoard(sys.argv[1]); M = 1e6
 cu = [b.GetLayerName(l) for l in b.GetEnabledLayers().CuStack()]
 lid = {n: b.GetLayerID(n) for n in cu}
-o = {'version': 7, 'layers': cu, 'shapes': {L: [] for L in cu}, 'pads': [], 'zones': [], 'keepouts': [], 'footprints': []}
+o = {'version': 8, 'layers': cu, 'shapes': {L: [] for L in cu}, 'pads': [], 'zones': [], 'keepouts': [], 'footprints': []}
 
 
 def poly(ps):
@@ -74,8 +74,9 @@ def _track_key(t):
 for t in sorted(b.GetTracks(), key=_track_key):
     if t.GetClass() == 'PCB_VIA':
         x, y = t.GetPosition().x / M, t.GetPosition().y / M
+        through = t.IsOnLayer(lid[cu[0]]) and t.IsOnLayer(lid[cu[-1]])
         for L in cu:
-            o['shapes'][L].append({'k': 'circ', 'x': x, 'y': y, 'r': t.GetWidth(pcbnew.F_Cu) / M / 2, 'net': t.GetNetname(), 'ref': 'via',
+            o['shapes'][L].append({'k': 'circ', 'through': through, 'x': x, 'y': y, 'r': t.GetWidth(pcbnew.F_Cu) / M / 2, 'net': t.GetNetname(), 'ref': 'via',
                                    'locked': t.IsLocked()})
             o['shapes'][L].append({'k': 'circ', 'x': x, 'y': y, 'r': t.GetDrillValue() / M / 2, 'net': t.GetNetname(), 'ref': 'hole',
                                    'locked': t.IsLocked()})
@@ -120,6 +121,24 @@ o['edge'] = [bb.GetLeft() / M, bb.GetTop() / M, bb.GetRight() / M, bb.GetBottom(
 # KiCad's unconnected list may name any pad of a cluster joined only through a zone (which one depends on the
 # platform's item order); drc.canonical uses this to name each item the same way everywhere.
 pcbnew.ZONE_FILLER(b).Fill(b.Zones()); b.BuildConnectivity()
+if '--filled' in sys.argv[3:]:
+    # Only the post-route electrical check needs filled copper. Preserve islands
+    # and interior rings, including empty layers where the entire pour vanished.
+    o['filled_zones'] = []
+    for z in b.Zones():
+        if z.GetIsRuleArea() or not z.GetNetname():
+            continue
+        for layer in z.GetLayerSet().Seq():
+            if b.GetLayerName(layer) not in cu:
+                continue
+            ps = z.GetFilledPolysList(layer)
+            for i, pts in enumerate(poly(ps)):
+                holes = []
+                for h in range(ps.HoleCount(i)):
+                    ring = ps.Hole(i, h)
+                    holes.append([[ring.CPoint(j).x / M, ring.CPoint(j).y / M] for j in range(ring.PointCount())])
+                o['filled_zones'].append({'net': z.GetNetname(), 'layers': [b.GetLayerName(layer)],
+                                          'pts': [pts], 'holes': holes})
 cn = b.GetConnectivity(); pc = {}
 for f in b.GetFootprints():
     for p in f.Pads():

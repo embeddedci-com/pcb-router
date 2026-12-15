@@ -118,3 +118,38 @@ def test_roots_keep_the_server_inside(tmp_path, finished):
             _call('get_report', config=str(finished))
     finally:
         M.ROOTS[:] = []
+
+
+@pytest.mark.parametrize('case', ['other', 'signal_error', 'timeout', 'success'])
+def test_cancel_checks_owner_and_exit(tmp_path, monkeypatch, case):
+    from unittest.mock import Mock
+    cfg = tmp_path / 'a.json'
+    other = tmp_path / 'b.json'
+    for f in (cfg, other):
+        f.write_text('{"out":"shared"}')
+    out = str(tmp_path / 'shared')
+    os.mkdir(out)
+    state = dict(pid=12345, config=str(cfg), out=out, state='running')
+    M._save(out, state)
+    proc = Mock(pid=state['pid'])
+    proc.poll.return_value = None
+    monkeypatch.setitem(M.RUNS, str(cfg), {'proc': proc, 'out': out})
+    monkeypatch.setattr(M, '_alive', lambda pid: True)
+    send = Mock()
+    if os.name == 'nt':
+        proc.terminate = send
+    else:
+        monkeypatch.setattr(os, 'killpg', send)
+    if case == 'signal_error':
+        send.side_effect = PermissionError('denied')
+    if case == 'timeout':
+        proc.wait.side_effect = M.subprocess.TimeoutExpired('test', 5)
+    if case == 'success':
+        assert M.cancel_run(str(cfg))['cancelled']
+        assert M._read_json(M._state_file(out))['state'] == 'cancelled'
+        proc.wait.assert_called_once()
+    else:
+        with pytest.raises(ToolError):
+            M.cancel_run(str(other if case == 'other' else cfg))
+        assert M._read_json(M._state_file(out)) == state
+        assert send.call_count == (0 if case == 'other' else 1)

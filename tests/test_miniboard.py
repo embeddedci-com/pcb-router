@@ -166,10 +166,10 @@ def test_planes_result_keeps_plane_vias(tmp_path):
     assert res['nvias'] == sum(len(v) for v in res['vias'].values())
 
 
-@pytest.mark.xfail(strict=False, reason='per-via pad cap (fanout.max_pads_per_via, roadmap section 1) is being added')
-def test_planes_cap_pads_per_via(tmp_path):
+@pytest.mark.parametrize('cap', [1, 2])
+def test_planes_cap_pads_per_via(tmp_path, cap):
     cfg, b = build(tmp_path, signals=False)
-    st = planes_stage(); st['fanout']['max_pads_per_via'] = 2
+    st = planes_stage(); st['fanout']['max_pads_per_via'] = cap
     ctx = Ctx(cfg, st, [])
     per = {}
     for s in ctx.out_stubs:
@@ -179,7 +179,10 @@ def test_planes_cap_pads_per_via(tmp_path):
             k = (net, round(x, 4), round(y, 4))
             if any(abs(p['x'] - x) < 1e-6 and abs(p['y'] - y) < 1e-6 for p in power_pads(b)):
                 per[k] = per.get(k, 0) + 1          # via in pad
-    assert per and max(per.values()) <= 2
+    landings = {k: n for k, n in per.items() if k in {(net, round(x, 4), round(y, 4))
+                for net, vs in ctx.out_vias.items() for x, y in vs}}
+    assert per and max(per.values()) <= cap
+    assert sum(landings.values()) == len(power_pads(b))
 
 
 # ---------------------------------------------------------------- Escapes / escape_demand
@@ -412,6 +415,8 @@ def test_power_pad_with_no_via_room_joins_a_plane_connected_pad(tmp_path):
     open(cfg['board_json'], 'w').write(json.dumps(b))
     st = planes_stage(); st['fanout']['refs'] = '^(U1|C2)$'
     ctx = Ctx(cfg, st, [])
+    restricted = Ctx(dict(cfg, net_layers={'^GND$': ['F.Cu']}), st, [])
+    assert restricted.r.netlay['GND'] == {'F.Cu'}
     assert 'GND' in ctx.fan_terms
     T = ctx.fan_terms['GND']
     assert any(abs(x - 12.0) < 1e-6 and abs(y - 8.0) < 1e-6 for (L, x, y) in T[0])        # C1.1 is a target

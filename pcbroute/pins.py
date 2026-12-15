@@ -78,6 +78,13 @@ class Component:
         return (x0 + x1) / 2, (y0 + y1) / 2
 
 
+def pad_cap(opts, net, default=None):
+    cap = opts.get('max_pads_per_via', default)
+    if re.search('GND|VSS', net):
+        cap = opts.get('max_pads_per_via_gnd', cap)
+    return cap
+
+
 class Escapes:
     """Plans escape vias (via in pad, else a dogbone) for pins, jointly: vias keep hole-to-hole and
     copper clearance from each other, from the pads of the part and from the board copper."""
@@ -130,7 +137,7 @@ class Escapes:
             if d < hh - 1e-6 or (nn != net and d < cu - 1e-6):
                 return False
         if shared:
-            cap = self.o.get('max_pads_per_via_gnd', 4) if re.search('GND|VSS', net) else self.o.get('max_pads_per_via', 2)
+            cap = pad_cap(self.o, net, 4 if re.search('GND|VSS', net) else 2)
             if shared >= cap:
                 return False
         # pads of this part (they may be excluded from the model fields)
@@ -225,7 +232,7 @@ class Escapes:
                         got[n] = v; self.placed.append((v[0], v[1], net)); better += 1
                     continue
                 cur = got[n]
-                self.placed = [q for q in self.placed if not (q[0] == cur[0] and q[1] == cur[1])]
+                self.placed.remove((cur[0], cur[1], net))  # leave the other sharers in place
                 s0 = score(cur[0], cur[1], self.placed)
                 v = self._best(n, net, acc[n], score)
                 if v is not None and v != cur and score(v[0], v[1], self.placed) < s0 - 1e-9:

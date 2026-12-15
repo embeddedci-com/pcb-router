@@ -235,12 +235,13 @@ def test_diff_pairs_listed_by_hand():
 def test_drc_gate():
     d = {'violations': {'clearance': 2, 'silk_overlap': 5}, 'ours': {'shorting_items': 1}, 'pre': {'clearance': 2},
          'open_ends': 2, 'unconnected_real': 3, 'unconnected_nets': ['/a/X', 'Y']}
-    g = Q.gate(d)
+    ordinary = {'drc_gate': {'strict': False}}
+    g = Q.gate(d, ordinary)
     assert not g['passed'] and g['failures'] == ['1 shorting_items from our copper'] and g['exit_code'] == 3
     assert any('unconnected (X, Y)' in x for x in g['open'])
     clean = dict(d, ours={})
-    assert Q.gate(clean)['passed']
-    assert not Q.gate(clean, {'drc_gate': {'unconnected': True}})['passed']
+    assert Q.gate(clean, ordinary)['passed']
+    assert not Q.gate(clean, {'drc_gate': {'strict': False, 'unconnected': True}})['passed']
     assert Q.gate(d, {'drc_gate': False}) is None
     assert not Q.gate(None)['passed']
 

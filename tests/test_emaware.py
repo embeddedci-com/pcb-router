@@ -100,13 +100,24 @@ def test_return_path_gap_and_via():
     gaps = [x for x in ev['return_breaks'] if x['kind'] == 'gap']
     assert len(gaps) == 1 and gaps[0]['mm'] == pytest.approx(4, abs=0.15)
     assert ev['unreferenced_mm'] == pytest.approx(4, abs=0.15)
-    # a via from F.Cu (over GND) to B.Cu (over +3V3) with no stitching via: a break; with one next to it, none
+    # a via from F.Cu (over GND) to B.Cu (over +3V3) cannot be bridged by a GND via
     g = EA.Geom(); g.cells = {'F.Cu': (np.array([100]), np.array([100]), np.array([0.05])),
                              'B.Cu': (np.array([100]), np.array([101]), np.array([0.05]))}
     g.w = {'F.Cu': 0.15, 'B.Cu': 0.15}; g.vias = [(100, 100, {'F.Cu', 'B.Cu'})]
-    brk, area, _ = EA.return_path(g, planes(board()), np.zeros((0, 2), np.int64), 1.0)
+    brk, area, _ = EA.return_path(g, planes(board()), {}, 1.0)
     assert [x['kind'] for x in brk] == ['via']
-    brk, _, _ = EA.return_path(g, planes(board()), np.array([[100, 104]]), 1.0)
+    near = {'GND': np.array([[100, 104]])}
+    assert EA.return_path(g, planes(board()), near, 1.0)[0]
+    b = board()
+    b['zones'][1]['net'] = 'GND'
+    P = planes(b)
+    assert EA.return_path(g, P, {'+3V3': near['GND']}, 1.0)[0]
+    assert EA.return_path(g, P, near, 0.15)[0][0]['stitch_mm'] == 0.2
+    brk, _, _ = EA.return_path(g, P, near, 0.2)
+    assert brk == []
+    # Opposite sides of the same physical plane need no stitching.
+    b['zones'].pop()
+    brk, _, _ = EA.return_path(g, planes(b), {}, 1.0)
     assert brk == []
 
 
@@ -186,3 +197,147 @@ def test_check_board_report():
     assert res['stackup']['layers']['F.Cu']['kind'] == 'microstrip' and res['stackup']['layers']['In1.Cu']['planar']
     txt = '\n'.join(EA.check_lines(res))
     assert '| V |' in txt and '**' in txt and 'over their crosstalk budget' in txt
+
+
+def test_transition_changes_via_location(tmp_path):
+    b = board()
+    b['zones'][1]['net'] = 'GND'
+    for L in LAYERS:
+        b['shapes'][L].append(dict(k='circ', ref='via', net='GND', x=10, y=5, r=0.175))
+    pro = tmp_path / 'b.kicad_pro'
+    pro.write_text(json.dumps({'net_settings': {'classes': [{'name': 'Default'}]}}))
+    layers = ['F.Cu', 'B.Cu']
+    window = (0, 0, W, H)
+    r = Router(Model(b, Rules(str(pro)), layers, window, 0.1), window, layers)
+    r.set_net('CLK', 0.15, layers, True)
+    s = EA.settings({'electrical': {'classes': [{'nets': '^CLK$', 'rise_ns': 0.5}, {'nets': '^OFF$', 'return': 0}],
+                                     'stitch_mm': 0.8}})
+    loop = EA.Loop(r, b, STACK, s, EA.Classes(s), is_power, ['CLK'])
+    r.em = loop
+    r.net_cost = loop.cost
+    assert loop.transition_cost('OFF', r.full) == loop.transition_cost('other', r.full) == (None, 0)
+    loop.cl.pair('pair:CLK|OFF', 'CLK', 'OFF')
+    assert loop.transition_cost('pair:CLK|OFF', r.full)[1] == 24
+    assert loop.transition_cost('CLK', r.full)[1] == 24
+
+    def distance(cost):
+        s['transition_cost'] = cost
+        path = r.astar('CLK', [('F.Cu', 2, 4)], [('B.Cu', 18, 4)], 0, box=(15, 70, 10, 190))
+        [(j, i, _)] = EA.geom_from_path(path, layers, 0.1, {}).vias
+        return math.hypot(r.Xg[j, i] - 10, r.Yg[j, i] - 5)
+
+    assert distance(0) > 0.8
+    assert distance(12) <= 0.80001
+
+
+def test_transition_pair_masks():
+    b = board()
+    P = planes(b)
+    mask = EA.transition_masks(P, LAYERS, {'GND': np.array([[100, 104]])}, 1)
+    b['shapes']['F.Cu'].append(dict(k='circ', ref='via', net='GND', x=5, y=5, through=False))
+    assert EA.ground_vias(b, P, is_power) == {}
+    assert mask[3, 100, 100]  # F to B, GND to +3V3
+    assert not mask[1, 100, 100]  # F to In2, both reference In1
+    b['zones'][1]['net'] = 'GND'
+    P = planes(b)
+    mask = EA.transition_masks(P, LAYERS, {'GND': np.array([[100, 104]])}, 0.2)
+    assert not mask[3, 100, 100] and mask[3, 100, 99]
+
+
+def test_final_board_return_via_needs_both_planes():
+    b = board(tracks=[('CLK', 'F.Cu', (2, 5), (10, 5), 0.15),
+                      ('CLK', 'B.Cu', (10, 5), (18, 5), 0.15)])
+    s = EA.settings({'electrical': {'classes': [{'nets': '^CLK$'}]}})
+    for layer in LAYERS:
+        for net, x in [('CLK', 10), ('GND', 10.6)]:
+            b['shapes'][layer].append(dict(k='circ', ref='via', net=net, x=x, y=5, r=0.175))
+
+    def breaks():
+        return EA.check_board(b, STACK, s)['nets']['CLK']['return_breaks']
+
+    [change] = breaks()
+    assert change['kind'] == 'via' and change['stitch_mm'] is None
+    assert set(change['planes']) == {'GND', '+3V3'}
+    b['zones'][1]['net'] = 'GND'
+    assert not breaks()
+    # A slot under the stitch on In1 leaves the signal via covered but cuts off its return.
+    b['zones'][0]['pts'] = board(slot=(10.4, 4, 11, 6))['zones'][0]['pts']
+    assert breaks()[0]['kind'] == 'via'
+    b['zones'].clear()
+    assert not breaks()
+
+
+def test_return_only_reroute_and_scenario_selection(tmp_path):
+    from pcbroute.stage import score
+    b = board()
+    pro = tmp_path / 'b.kicad_pro'
+    pro.write_text(json.dumps({'net_settings': {'classes': [{'name': 'Default'}]}}))
+    layers = ['F.Cu', 'B.Cu']
+    win = (0, 0, W, H)
+    r = Router(Model(b, Rules(pro), layers, win, 0.1), win, layers)
+    r.set_net('CLK', 0.15, layers, True)
+    s = EA.settings({'electrical': {'classes': [{'nets': '^CLK$'}]}})
+    loop = EA.Loop(r, b, STACK, s, EA.Classes(s), is_power, ['CLK'])
+    r.paths['CLK'] = [(0, 50, 99), (0, 50, 100), (1, 50, 100), (1, 50, 101)]
+    assert loop.after_pass(r, 0) == ({'CLK'}, 12)
+    assert loop.transition_cost('CLK', r.full)[1] == 18
+    assert loop.after_pass(r, 1, rank_only=True) == ({'CLK'}, 12)
+    assert loop.stats['passes'] == 1
+    s['transition_cost'] = 0
+    assert loop.after_pass(r, 1) == (set(), 0)
+    base = dict(failed=[], conflicts=0, nvias=0, length=10, electrical_score=12)
+    assert score(dict(base, electrical_score=0, length=12, nvias=5)) < score(base)
+    assert score(base) < score(dict(base, electrical_score=0, conflicts=1))
+
+
+def test_filled_slot_separates_stitch_from_signal():
+    b = board(tracks=[('CLK', 'F.Cu', (2, 5), (10, 5), 0.15),
+                      ('CLK', 'B.Cu', (10, 5), (18, 5), 0.15)])
+    b['zones'][1]['net'] = 'GND'
+    s = EA.settings({'electrical': {'classes': [{'nets': '^CLK$'}]}})
+    for layer in LAYERS:
+        for net, x in [('CLK', 10), ('GND', 10.9)]:
+            b['shapes'][layer].append(dict(k='circ', ref='via', net=net, x=x, y=5, r=0.175))
+    assert EA.check_board(b, STACK, s)['return_score'] == 0
+    b['filled_zones'] = [dict(b['zones'][0], pts=board(slot=(10.55, 0, 10.7, H))['zones'][0]['pts']), b['zones'][1]]
+    assert EA.check_board(b, STACK, s)['return_score'] == 12
+    b['filled_zones'] = [dict(b['zones'][0], holes=[[[3, 4], [6, 4], [6, 6], [3, 6]]]), b['zones'][1]]
+    assert EA.check_board(b, STACK, s)['nets']['CLK']['unreferenced_mm'] == pytest.approx(3, abs=0.1)
+    b['filled_zones'] = []
+    assert EA.check_board(b, STACK, s)['return_score'] > 12
+
+
+def test_finish_tie_uses_refill(monkeypatch):
+    from pcbroute import __main__ as main, boardedit
+    cfg = {'electrical': {'classes': [{'nets': '^CLK$'}]}}
+    a = dict(unconnected_real=1, violations={})
+    b = dict(a)
+    monkeypatch.setattr(boardedit, 'em_check', lambda path, cfg: {'return_score': 12 if path == 'bad' else 0})
+    assert main.round_better(b, a, cfg, 'bad', 'good')
+    assert not main.round_better(a, b, cfg, 'good', 'bad')
+    assert not main.round_better(dict(b, unconnected_real=2), a, cfg, 'bad', 'good')
+
+
+def test_kicad_refilled_via_antipad(tmp_path):
+    import subprocess
+    from pathlib import Path
+    from pcbroute import boardedit, kicad
+    py = kicad.python()
+    if not py or subprocess.run([py, '-c', 'import pcbnew'], capture_output=True).returncode:
+        pytest.skip('KiCad Python required')
+    cfg = {'electrical': {'classes': [{'nets': '^CLK$'}]}}
+    spec = dict(layers=4, outline=FULL, edge=[0, 0, W, H], footprints=[],
+                vias=[dict(net='GND', x=2, y=2), dict(net='CLK', x=10, y=5)],
+                zones=[dict(net='GND', layer=L, pts=FULL) for L in LAYERS[1:3]],
+                tracks=[dict(net='CLK', layer='F.Cu', a=[2, 5], b=[10, 5]),
+                        dict(net='CLK', layer='B.Cu', a=[10, 5], b=[18, 5])])
+    for near in [False, True]:
+        if near:
+            spec['vias'].append(dict(net='GND', x=10, y=5.85))
+        src = tmp_path / 'spec.json'
+        dst = tmp_path / 'b.kicad_pcb'
+        src.write_text(json.dumps(spec))
+        subprocess.run([py, Path(__file__).parents[1] / 'bench/kicad_build.py', src, dst], check=True)
+        result = boardedit.em_check(str(dst), cfg)
+        assert result['reference_source'] == 'refilled'
+        assert result['return_score'] == (0 if near else 12), result['nets']

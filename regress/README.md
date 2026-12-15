@@ -96,7 +96,7 @@ the case.
 
 KiCad 4/5 boards (format version below 6) load as they are: the runner quotes net names that are plain numbers
 (KiCad 10 refuses them) and, when the repo has no `.kicad_pro`, writes one from the board's own net classes. It
-works on a copy in the cache (`legacy/`), so the fetched file still matches its sha256.
+works on a copy in `work/<case>/legacy/`, so a populated download cache can be mounted read-only.
 
 ### Adding a board
 

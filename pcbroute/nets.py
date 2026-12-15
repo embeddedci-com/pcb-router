@@ -22,10 +22,8 @@ def configure(patterns=None, board=None, signal=None):
     """patterns: extra regexes from the config (`power_nets`); board: learn the nets with inner plane zones;
     signal: the config's `signal_nets`, regexes of nets routed as tracks whatever they match"""
     global _extra, _signal
-    if patterns:
-        _extra = [p for p in patterns if p not in POWER]
-    if signal is not None:
-        _signal = list(signal)
+    _extra = [p for p in patterns or [] if p not in POWER]
+    _signal = list(signal or [])
     if board is not None:
         learn(board)
 
@@ -33,6 +31,7 @@ def configure(patterns=None, board=None, signal=None):
 def learn(board):
     """nets with a plane zone on an inner layer, and nets on the power and ground pins of FPGAs (and other parts
     of a family in the pin-name library)"""
+    _planes.clear()
     layers = board.get('layers') or []
     outer = {layers[0], layers[-1]} if layers else set()
     for z in board.get('zones', []):

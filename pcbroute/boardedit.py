@@ -38,7 +38,7 @@ def check_paths(board, out):
     """the rules for an edit: the input exists, the output is another file, and KiCad doesn't have it open"""
     if not os.path.exists(board):
         raise EditError('board not found: %s' % board)
-    if os.path.abspath(out) == os.path.abspath(board):
+    if os.path.exists(out) and os.path.samefile(board, out):
         raise EditError('write the edit to a copy (out must not be the input board %s): the input stays as it was' % board)
     if not out.endswith('.kicad_pcb'):
         raise EditError('out must be a .kicad_pcb file: %s' % out)
@@ -166,7 +166,7 @@ def em_check(board, cfg=None, nets=None):
     if not os.path.exists(board):
         raise EditError('board not found: %s' % board)
     s = emaware.settings(cfg) or emaware.settings({'electrical': {'classes': []}})
-    b = _extract(board, cfg)
+    b = _extract(board, cfg, filled=True)
     configure((cfg or {}).get('power_nets'), b, (cfg or {}).get('signal_nets') or [])
     rules = None
     pro = os.path.splitext(board)[0] + '.kicad_pro'
@@ -389,15 +389,18 @@ def fill_zones(board, out=None, cfg=None):
 
 # --- straighten ------------------------------------------------------------------------------------------------------
 
-def _extract(board, cfg=None):
+def _extract(board, cfg=None, filled=False):
     py = _kicad_python(cfg)
-    td = tempfile.mkdtemp(prefix='pcbroute-st-')
-    bj = os.path.join(td, 'board.json')
-    r = subprocess.run([py, os.path.join(HERE, 'extract.py'), board, bj], capture_output=True, text=True, timeout=900)
-    if not os.path.exists(bj):
-        raise EditError('reading %s failed: %s' % (board, (r.stderr or '').strip()[-400:]))
-    b = json.load(open(bj))
-    os.remove(bj); os.rmdir(td)
+    with tempfile.TemporaryDirectory(prefix='pcbroute-st-') as td:
+        bj = os.path.join(td, 'board.json')
+        cmd = [py, os.path.join(HERE, 'extract.py'), board, bj]
+        if filled:
+            cmd.append('--filled')
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        if r.returncode or not os.path.exists(bj):
+            raise EditError('reading %s failed: %s' % (board, (r.stderr or '').strip()[-400:]))
+        with open(bj) as f:
+            b = json.load(f)
     return b
 
 
@@ -477,8 +480,10 @@ def drc_gate(board, cfg=None):
         raise EditError('KiCad DRC failed on %s' % board)
     from .drc import counts
     summ = dict(counts(d), violations=d['violations'])
-    g = gate(summ, dict(cfg or {}, drc_gate=dict((cfg or {}).get('drc_gate') or {})), drc(board, pro, cli, force=STRICT),
-             ignored(pro))
+    options = dict((cfg or {}).get('drc_gate') or {})
+    strict = drc(board, pro, cli, force=STRICT) if options.get('strict', True) else None
+    from .drc import LAST_ERROR
+    g = gate(summ, dict(cfg or {}, drc_gate=options), strict, ignored(pro), strict_error=LAST_ERROR)
     g['project_violations'] = d['violations']
     return g
 

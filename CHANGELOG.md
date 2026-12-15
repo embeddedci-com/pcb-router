@@ -4,7 +4,29 @@ pcb-router follows [semantic versioning](https://semver.org) from 1.0. Until the
 `route.json` keys and defaults may change between releases; `pcb-router check` names keys it no longer
 knows, and a config written for a newer format (`"version"`) is refused with a message.
 
-## Unreleased
+## 0.1.3
+
+- Tidy-up removes router-added tracks that are entirely covered by a same-net pour.
+  It checks coverage again after refill and keeps the previous board if connectivity or strict DRC worsens.
+- Clearance masks now account for stricter net classes even behind two nearer obstacles. This
+  applies to tracks, vias, narrow regions and cached search windows.
+- Plane fanout keeps the configured pad limit when it moves shared vias and routes fallback
+  connections. Ground inherits an explicit limit unless `max_pads_per_via_gnd` overrides it.
+- With electrical classes enabled, the router retries return-path breaks and includes them in
+  pass and scenario selection. Finish rounds use KiCad's refilled copper to break DRC ties.
+  Cleanup and straightening check the return path before accepting changes.
+- A requested strict DRC now fails when KiCad returns no usable report. Project sync stops before
+  edits if baseline ERC fails and reports a failed final ERC.
+- Board-wide and stage layer limits now intersect. Board extraction checks fresh output before
+  replacing the cache. Net classification resets between boards.
+- Board edits reject links to the input file. MCP cancellation checks run ownership and waits for exit.
+- Routing reuses workers between stages and geometry between retries on an unchanged board.
+  Repair skips duplicate orders and keeps the usage of fixed routes in place.
+- With `electrical` classes, A* now penalizes layer changes without a shared reference plane or a
+  compatible stitching via. `transition_cost` defaults to 12 before edge and class weighting.
+  `em-check` also checks the reference net and plane coverage, so an unrelated nearby power via
+  no longer clears a break. Rebuild the optional native extension for ABI 2. Older builds fall
+  back to Numba.
 
 ## 0.1.2
 

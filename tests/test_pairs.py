@@ -187,3 +187,11 @@ def test_tidy_path_takes_out_a_via_at_an_end_and_a_step_down_and_back():
     assert vias == [(5, 0)] and len(runs) == 2
     # too short to move the via back
     assert _tidy_path([('B.Cu', [(10.3, 0), (10.0, 0)])], [(10.0, 0)], 'B.Cu', 'F.Cu', 0.6) == 'unexpected path shape'
+
+
+def test_disjoint_layer_rules_fall_back_to_separate_nets(tmp_path):
+    cfg, st = setup(tmp_path)
+    cfg['net_layers'] = {'^D_P$': ['F.Cu'], '^D_N$': ['B.Cu']}
+    ctx = Ctx(cfg, st, [])
+    assert not ctx.pairs_done and ctx.pairs_failed[0]['why'] == 'no common routing layer'
+    assert ctx.r.netlay['D_P'] == {'F.Cu'} and ctx.r.netlay['D_N'] == {'B.Cu'}

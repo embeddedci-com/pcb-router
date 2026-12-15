@@ -138,6 +138,8 @@ class Router:
     # ---- configuration ----------------------------------------------------
     def set_net(self, net, width=None, layers=None, vias=False, layer_widths=None):
         """layer_widths {layer: w}: a width per layer (controlled impedance); the stamps use the widest"""
+        if layers is not None and not layers:
+            raise ValueError('no allowed layers for %s' % net)
         self.netw[net] = width or self.m.R.width(net)
         if layer_widths:
             self.netwl[net] = dict(layer_widths)
@@ -336,8 +338,9 @@ class Router:
             sl = (slice(fj0, fj0 + fh), slice(fi0, fi0 + fw))
             mv = object.__new__(type(m)); mv.__dict__.update(m.__dict__)
             mv.F = {L: [a[sl] for a in arrs] for L, arrs in m.F.items()}
+            mv.margins = {L: [a[sl] for a in arrs] for L, arrs in m.margins.items()}
             mv.FZ = {L: [a[sl] for a in arrs] for L, arrs in m.FZ.items()}
-            for k in ('edge', 'novia', 'HO'):
+            for k in ('edge', 'novia', 'HO', 'NKH', 'NKC'):
                 setattr(mv, k, getattr(m, k)[sl])
             mv.NYF, mv.NXF = mv.edge.shape
             for k, v in mv.__dict__.items():      # any other per-point field would silently be the whole board
@@ -600,6 +603,7 @@ class Router:
             ec = self.net_cost(net, box)
             if ec is not None:
                 Hc = np.ascontiguousarray(Hc + ec, np.float32)      # a new array: self.Hc stays as it is
+        breaks, penalty = self.em.transition_cost(net, box) if usev and self.em is not None else (None, 0.0)
         oc = self.own_cost.get(net)
         if oc is not None:
             C, V = oc
@@ -609,7 +613,7 @@ class Router:
             np.subtract.at(Hc, (C[:, 0], C[:, 1], C[:, 2]), V)     # restored below when Hc is self.Hc
         try:
             p = _astar(FB, U, Hc, self.LF, self.DM, VM, usev, float(self.viacost), S,
-                       T[:, 0].copy(), T[:, 1].copy(), T[:, 2].copy(), float(pres), float(self.turn), float(self.astar_w), hard)
+                       T[:, 0].copy(), T[:, 1].copy(), T[:, 2].copy(), float(pres), float(self.turn), float(self.astar_w), hard, breaks, penalty)
         finally:
             if oc is not None and off is None and Hc is self.Hc:
                 np.add.at(Hc, (C[:, 0], C[:, 1], C[:, 2]), V)
@@ -669,13 +673,15 @@ class Router:
         box = self.net_box(net, self.idx([q for t in terms for q in t]))
         tree = list(terms[0]); cells = []; rest = terms[1:]; vias = []
         while rest:
-            # the terminal nearest to the tree so far (arrays: the tree grows with every routed cell)
-            TP = np.array([(q[1], q[2]) for q in tree], np.float64)
+            if len(rest) > 1:
+                # The common two-terminal case needs no distance matrix.
+                TP = np.array([(q[1], q[2]) for q in tree], np.float64)
 
-            def dmin(t):
-                P = np.array([(q[1], q[2]) for q in t], np.float64)
-                return float(np.sqrt(((P[:, None, :] - TP[None, :, :]) ** 2).sum(-1).min()))
-            rest.sort(key=dmin); t = rest.pop(0)
+                def dmin(t):
+                    P = np.array([(q[1], q[2]) for q in t], np.float64)
+                    return float(np.sqrt(((P[:, None, :] - TP[None, :, :]) ** 2).sum(-1).min()))
+                rest.sort(key=dmin)
+            t = rest.pop(0)
             p = self.astar(net, tree, t, pres, box, vias)
             if p is None and vias:
                 # the spacing to the own vias depends on the path taken so far (costs), not only on the masks:
@@ -691,7 +697,10 @@ class Router:
                 if self.cache_dir:
                     self.found.setdefault(net, set()).add(ck or self.content_key(net, terms))
                 return None
-            cells += p; vias += self.via_cells(p)
+            cells += p
+            if not rest:
+                break
+            vias += self.via_cells(p)
             tree += [(self.layers[L], *self.m.cxy(j + self.cj0, i + self.ci0)) for L, j, i in p]
             tree += t
         if self.block:
@@ -951,7 +960,10 @@ class Router:
 
     def segments(self, net):
         """path cells -> merged straight segments [(layer, (x,y), (x,y))]"""
-        out = []; p = self.paths[net]; cur = None
+        return self.path_segments(self.paths[net])
+
+    def path_segments(self, p):
+        out = []; cur = None
         for k in range(len(p)):
             L, j, i = p[k]; pt = self.m.cxy(j + self.cj0, i + self.ci0); L = self.layers[L]
             if k and (self.layers[p[k - 1][0]] != L or max(abs(p[k - 1][1] - j), abs(p[k - 1][2] - i)) > 1):

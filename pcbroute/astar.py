@@ -47,7 +47,7 @@ def _h(j, i, tgt_j, tgt_i, TF):
 
 
 @njit(cache=True)
-def _astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w=1.0, hard=False):
+def _astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres, turn, w=1.0, hard=False, breaks=None, penalty=0.0):
     """w > 1: weighted A* (paths at most w x the cheapest, far fewer cells expanded; PathFinder negotiates
     through the history costs, it doesn't need optimal paths). hard: cells another net uses are walls.
     DM[L, k]: cost factor of move direction k on layer L (preferred directions; 1 = none)"""
@@ -101,7 +101,9 @@ def _astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres
             if not closed[ns] and ng < g[ns] - 1e-9:
                 g[ns] = ng; came[ns] = s; dirs[ns] = k
                 heapq.heappush(heap, (ng + w * _h(jj, ii, tgt_j, tgt_i, bb), ng, ns))
-        if usevia and VM[j, i]:
+        # One through via is one transition. A zero-length intermediate layer
+        # must not let the search bypass the actual pair's return penalty.
+        if usevia and VM[j, i] and (breaks is None or d0 >= 0 or came[s] < 0):
             # a through via occupies its cell on every layer: it pays for (and in hard mode is stopped by)
             # the use of that cell on all of them, not just the layer it lands on
             uv = 0.0
@@ -111,6 +113,10 @@ def _astar(FB, U, H, LF, DM, VM, usevia, viacost, src, tgt_l, tgt_j, tgt_i, pres
                 if L2 == L: continue
                 if hard and uv > 0: continue
                 ns = (L2 * NY + j) * NX + i; ng = gs + viacost * (1.0 + H[L2, j, i]) * (1.0 + pres * uv)
+                if breaks is not None:
+                    hi = max(L, L2)
+                    if breaks[hi * (hi - 1) // 2 + min(L, L2), j, i]:
+                        ng += penalty
                 if not closed[ns] and ng < g[ns] - 1e-9:
                     g[ns] = ng; came[ns] = s; dirs[ns] = -1
                     heapq.heappush(heap, (ng + w * _h(j, i, tgt_j, tgt_i, bb), ng, ns))

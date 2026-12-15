@@ -147,13 +147,21 @@ def _checks(p, cfg=None, parity=True):
             else:
                 out['stored'] = _counts(d.get('violations', [])); out['stored_unconnected'] = len(d.get('unconnected_items', []))
         j = os.path.join(td, 'erc.json')
-        subprocess.run([cli, 'sch', 'erc', '--format', 'json', '--severity-all', '-o', j, p['sch']], capture_output=True, text=True,
-                       timeout=900)
-        if os.path.exists(j):
-            d = json.load(open(j))
-            out['erc'] = _counts([v for s in d.get('sheets', []) for v in s.get('violations', [])])
-        else:
+        diagnostic = ''
+        try:
+            r = subprocess.run([cli, 'sch', 'erc', '--format', 'json', '--severity-all', '-o', j, p['sch']],
+                               capture_output=True, text=True, timeout=900)
+            diagnostic = (r.stderr or r.stdout or '').strip()[-400:]
+            if r.returncode or not os.path.isfile(j):
+                raise ValueError('exit %d, no usable report' % r.returncode)
+            with open(j) as f:
+                d = json.load(f)
+            if not isinstance(d, dict) or not isinstance(d.get('sheets'), list):
+                raise ValueError('invalid ERC report')
+            out['erc'] = _counts([v for sheet in d['sheets'] for v in sheet['violations']])
+        except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as e:
             out['erc'] = None
+            out['erc_error'] = ('%s %s' % (e, diagnostic)).strip()
     finally:
         shutil.rmtree(td, ignore_errors=True)
     return out
@@ -162,7 +170,12 @@ def _checks(p, cfg=None, parity=True):
 def new_problems(before, after):
     """[(check, type, before, after)] where a count rose; noise (silk, library, off-grid) apart"""
     out = []
+    for label, result in (('baseline', before), ('final', after)):
+        if result.get('erc') is None:
+            out.append(('erc', label + ' check unavailable', 0, 1))
     for k in ('drc', 'stored', 'parity', 'erc'):
+        if k == 'erc' and (before.get(k) is None or after.get(k) is None):
+            continue
         b, a = before.get(k) or {}, after.get(k) or {}
         for t in sorted(set(a)):
             if a[t] > b.get(t, 0):
@@ -294,7 +307,7 @@ def sync(routed, project_dir, xdc=None, xdc_ref=None, netclasses='keep', lib=Non
     if not os.path.exists(routed):
         raise EditError('routed board not found: %s' % routed)
     p = project(project_dir)
-    if os.path.abspath(routed) == os.path.abspath(p['pcb']):
+    if os.path.samefile(routed, p['pcb']):
         raise EditError('the routed board is the project\'s own board: give the routed copy')
     lk = locks(p['dir'])
     if lk:
@@ -308,6 +321,8 @@ def sync(routed, project_dir, xdc=None, xdc_ref=None, netclasses='keep', lib=Non
     if validate:
         log('sync: checking the project as it is (DRC, parity, ERC)')
         rep['baseline'] = checks(p, cfg)
+        if rep['baseline'].get('erc') is None:
+            raise EditError('KiCad baseline ERC failed before sync: ' + rep['baseline'].get('erc_error', 'no report'))
     # 2. what differs: the board's parts and pads against the schematic's netlist
     nl = netlist(p['sch'], cfg)
     facts = _run('sync_facts', {'board': routed}, cfg)
@@ -588,6 +603,8 @@ def report_md(rep):
         L.append('| DRC of the stored zone fills: violations | %d | %d |' % (s(b['stored']), s(a['stored'])))
         L.append('| schematic parity | %d | %d |' % (s(b['parity']), s(a['parity'])))
         L.append('| ERC | %s | %s |' % (s(b['erc']) if b['erc'] is not None else '-', s(a['erc']) if a['erc'] is not None else '-'))
+        if a.get('erc_error'):
+            L += ['', 'Final ERC failed. ' + a['erc_error']]
         L += ['', 'New problems (counts that rose; silk, library and off-grid warnings are not failures):', '']
         for k, t, x, y in rep.get('new', []):
             L.append('- %s%s %s: %d -> %d' % ('**' if not t.startswith(NOISE) else '', k, t, x, y) + ('**' if not t.startswith(NOISE) else ''))

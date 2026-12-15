@@ -223,3 +223,14 @@ def test_refuses_an_open_project_and_dry_run_writes_nothing(base, tmp_path):
     r = S.sync(routed, proj, dry_run=True, validate=False)
     assert len(r['pins']['carried']) == 6
     assert {f: open(os.path.join(proj, f), 'rb').read() for f in os.listdir(proj)} == snap
+
+
+@needs_kicad
+def test_missing_final_erc_fails_sync_and_reports_diagnostic(base, tmp_path, monkeypatch):
+    proj, routed = _routed(base, str(tmp_path), {})
+    clean = dict(drc={}, stored={}, unconnected=0, stored_unconnected=0, parity={}, erc={})
+    reports = iter([clean, dict(clean, erc=None, erc_error='no ERC output from KiCad')])
+    monkeypatch.setattr(S, 'checks', lambda *args: next(reports))
+    result = S.sync(routed, proj)
+    assert not result['ok'] and result['failures'] == [('erc', 'final check unavailable', 0, 1)]
+    assert 'no ERC output from KiCad' in open(result['report']).read()

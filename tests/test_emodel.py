@@ -130,3 +130,9 @@ def test_read_stackup():
     assert s.mask == (0.01, 3.3) and s.t('In1.Cu') == pytest.approx(0.0152)
     d = E.default_stackup(['F.Cu', 'B.Cu'])
     assert d.thickness == pytest.approx(1.6) and d.gap('F.Cu', 'B.Cu') == pytest.approx(1.53)
+
+
+def test_fallback_stackup_keeps_reference_layers():
+    s = E.read_stackup('''(kicad_pcb (layers (0 "F.Cu" signal) (2 "In1.Cu" power)
+                       (4 "In2.Cu" mixed) (31 "B.Cu" signal) (35 "F.Paste" user)))''')
+    assert s.copper == ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']

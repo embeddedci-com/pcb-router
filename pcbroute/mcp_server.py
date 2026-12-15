@@ -376,6 +376,8 @@ def run_status(config: str) -> dict:
     last log lines. Poll every minute or two."""
     path, _, out = _load_config(config)
     st = _read_json(_state_file(out))
+    if st and st.get('config') != path:
+        return {'state': 'different config', 'out': out}
     if not st:
         if os.path.exists(os.path.join(out, 'report.json')):
             return {'state': 'no run from this server', 'out': out,
@@ -391,16 +393,37 @@ def cancel_run(config: str) -> dict:
     path, _, out = _load_config(config)
     with LOCK:
         st = _read_json(_state_file(out))
-        if not st or st.get('state') != 'running' or not _alive(st.get('pid')):
+        if st and st.get('config') != path:
+            raise ToolError('the output folder belongs to a different config')
+        if not st or st.get('state') != 'running':
             return {'cancelled': False, 'state': (st or {}).get('state', 'never run')}
-        pid = st['pid']
+        pid = st.get('pid')
+        proc = RUNS.get(path, {}).get('proc')
+        if not isinstance(pid, int) or pid <= 1 or (proc is not None and proc.pid != pid):
+            raise ToolError('cannot verify the running process for this config')
+        if not _alive(pid) or (proc is not None and proc.poll() is not None):
+            return {'cancelled': False, 'state': _progress(st)['state']}
         try:
             if os.name != 'nt':
                 os.killpg(pid, signal.SIGTERM)
+            elif proc is not None:
+                proc.terminate()
             else:
-                RUNS[path]['proc'].terminate() if path in RUNS else os.kill(pid, signal.SIGTERM)
-        except (ProcessLookupError, OSError):
-            pass
+                os.kill(pid, signal.SIGTERM)
+            if proc is not None:
+                proc.wait(timeout=5)
+            else:
+                # The original server may have restarted. We cannot waitpid a non-child.
+                deadline = time.monotonic() + 5
+                while _alive(pid):
+                    if time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired('cancel_run', 5)
+                    time.sleep(0.05)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ToolError('could not confirm cancellation: %s' % e) from e
+        current = _read_json(_state_file(out))
+        if current != st:
+            raise ToolError('run state changed while cancelling')
         st.update(state='cancelled', ended=time.time())
         _save(out, st)
     return {'cancelled': True, 'state': 'cancelled'}
@@ -412,7 +435,7 @@ def list_runs() -> dict:
     res = []
     for path, r in sorted(RUNS.items()):
         st = _read_json(_state_file(r['out']))
-        if st:
+        if st and st.get('config') == path:
             p = _progress(st)
             res.append({k: p[k] for k in ('config', 'kind', 'state', 'elapsed_s', 'current_stage', 'out')})
     return {'runs': res}

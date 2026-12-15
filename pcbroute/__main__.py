@@ -7,7 +7,10 @@
 #   pcb-router run route.json [--stages a,b] [--redo] [--resume] [--jobs N] [--no-finish] [--no-tidy]
 #   pcb-router apply route.json out.kicad_pcb         stages only, no finish rounds
 #   pcb-router zones route.json                       the working copy alone (zones, cleanup): DRC, PNG
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, time, copy
+import tempfile
+from contextlib import nullcontext
+from contextvars import ContextVar
+import argparse, hashlib, json, math, os, re, shutil, subprocess, sys, time, copy
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing as mp
 
@@ -62,17 +65,33 @@ def extract(cfg, board=None, bj=None, drc_known=None):
     if fresh:
         try:
             old = json.load(open(bj))
-            # version 7: pads' own clearances ('cl'); a json of an older extract is read again
-            fresh = old.get('version', 1) >= 7 and old.get('source', board) == board
+            # version 8: through-via flag for return paths; a json of an older extract is read again
+            fresh = old.get('version', 1) >= 8 and old.get('source', board) == board
         except Exception:
             fresh = False
     if not fresh:
         log('extracting', board)
-        r = subprocess.run([kpy(cfg), os.path.join(HERE, 'extract.py'), board, bj], capture_output=True, text=True)
-        if not os.path.exists(bj):
-            sys.exit('extract failed: ' + r.stderr[-2000:])
-        b = json.load(open(bj)); b['source'] = board; json.dump(b, open(bj, 'w'))
-    b = json.load(open(bj))
+        # Only publish a fresh, complete extraction. A previous board may occupy bj.
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(bj))) as td:
+            tmp = os.path.join(td, 'board.json')
+            r = subprocess.run([kpy(cfg), os.path.join(HERE, 'extract.py'), board, tmp], capture_output=True, text=True)
+            if r.returncode or not os.path.isfile(tmp):
+                sys.exit('extract failed (exit %d): %s' % (r.returncode, (r.stderr or r.stdout or 'no board JSON')[-2000:]))
+            try:
+                with open(tmp) as f:
+                    b = json.load(f)
+                if not (isinstance(b, dict) and b.get('version') == 8 and isinstance(b.get('layers'), list)
+                        and b['layers'] and isinstance(b.get('pads'), list) and isinstance(b.get('shapes'), dict)
+                        and all(isinstance(b['shapes'].get(layer), list) for layer in b['layers'])):
+                    raise ValueError('incomplete board data')
+            except (ValueError, TypeError, OSError) as e:
+                sys.exit('extract failed: %s' % e)
+            b['source'] = board
+            with open(tmp, 'w') as f:
+                json.dump(b, f)
+            os.replace(tmp, bj)
+    else:
+        b = old
     if cfg.get('drc', True) and drc_known and drc_known.get('raw_unconnected') is not None:
         # what the caller says is open wins over a list kept in the json: a trial names its own pair, and the
         # json of an earlier run or trial on the same board may hold another
@@ -341,6 +360,8 @@ def power_left(cfg, st, results, res, fixed):
     return [p for ps in power_pads_left(cfg, st, results, res).values() for p in ps if '%s.%s' % (p['ref'], p['n']) not in walled]
 
 
+# Keep imports, Numba specializations and native scratch warm across stages of one run.
+_WORKERS = ContextVar('routing_workers', default=None)
 _SCEN = {}      # scenario results of this run: (inputs key, init, seed) -> result
 
 
@@ -372,7 +393,9 @@ def run_scenarios(cfg, st, results, jobs, scen):
     if os.path.exists(sv):
         os.remove(sv)
     crashed = []
-    with ProcessPoolExecutor(max_workers=max(1, min(jobs, len(scen))), mp_context=mp.get_context('spawn')) as ex:
+    pool = _WORKERS.get()
+    with (nullcontext(pool) if pool is not None else
+          ProcessPoolExecutor(max_workers=max(1, min(jobs, len(scen))), mp_context=mp.get_context('spawn'))) as ex:
         futs = {ex.submit(run_scenario, cfg, st, results, i, s, os.path.join(logd, '%s_%s_%d.log' % (st['name'], i, s))): (i, s)
                 for i, s in scen}
         for f in futs:
@@ -454,6 +477,10 @@ def finish_stage(cfg):
     for k, v in f.items():
         if k not in ('rounds', 'power_nets', 'plain_pass', 'plain_pairs', 'plain_rips', 'plain_islands', 'cleanup', 'nets'):
             st[k] = v
+    planes = cfg.get('planes')
+    if isinstance(planes, dict) and st.get('fanout'):
+        caps = {k: v for k, v in planes.items() if k in ('max_pads_per_via', 'max_pads_per_via_gnd', 'max_pads_per_new_via')}
+        st['fanout'] = {**caps, **st['fanout']}
     return st
 
 
@@ -601,9 +628,13 @@ def trial_setup(cfg, cur, d, net, name, fan=False, pair=None, width=None, rip=Fa
                                   if pair else '')
     if pair and len(label) > 160:
         label = label[:157] + '...'
-    c2 = dict(cfg, board=cur, board_json=os.path.join(cfg['out'], 'board_plain_%s.json' % name), stages=[finish_stage(cfg)],
+    # Trials are serial. Until one wins they share the same board geometry.
+    # Replace the open pairs from this trial's DRC even when the geometry is cached.
+    known = dict(d, raw_unconnected=[pair]) if pair else d
+    snapshot = 'board_plain_current.json' if known.get('raw_unconnected') is not None else 'board_plain_%s.json' % name
+    c2 = dict(cfg, board=cur, board_json=os.path.join(cfg['out'], snapshot), stages=[finish_stage(cfg)],
               rip=[], moves=[], groups=[])
-    extract(c2, drc_known=dict(d, raw_unconnected=[pair]) if pair else d)
+    extract(c2, drc_known=known)
     st = dict(c2['stages'][0], name='plain_%s' % name, seeds=[1], init=['keep'], fill_seeds=False, hotspots=False,
               unblock=False, via_spot_cost=0, feasibility=False, keep_way_auto=False, iters=40, escapes=[], reserve=[],
               rails_out=False)
@@ -685,7 +716,23 @@ def plain_trial(cfg, a, cur, d, added, report, net, name, fan, pair=None, width=
 DANGLING = ('track_dangling', 'via_dangling')
 
 
-def round_better(d2, d):
+def compare_returns(cfg, cur, d, nxt, d2):
+    """Break DRC ties using refilled boards. Avoid an extra KiCad run for every
+    rejected plain-pass attempt. Cache a score only on its own DRC summary."""
+    if not cfg.get('electrical') or not d or not d2:
+        return 0
+    from .boardedit import em_check
+    try:
+        for path, summary in ((cur, d), (nxt, d2)):
+            if 'return_score' not in summary:
+                summary['return_score'] = em_check(path, cfg)['return_score']
+    except Exception as exc:
+        log('return-path comparison unavailable, keeping the previous board: %s' % exc)
+        return 1
+    return d2['return_score'] - d['return_score']
+
+
+def round_better(d2, d, cfg=None, cur=None, nxt=None):
     """a finish round (with its plain pass) is kept when it leaves fewer real unconnected items (zone-to-zone ones
     count: drc.counts), or as many and fewer unconnected items in all or, those equal too, fewer violations"""
     if d2 is None:
@@ -693,7 +740,9 @@ def round_better(d2, d):
     if d is None:
         return True
     k = lambda v: (v['unconnected_real'], v.get('unconnected', v['unconnected_real']), sum(v['violations'].values()))
-    return k(d2) < k(d)
+    if k(d2) != k(d):
+        return k(d2) < k(d)
+    return compare_returns(cfg or {}, cur, d, nxt, d2) < 0
 
 
 def dangling_ids(r):
@@ -734,6 +783,9 @@ def tidy_stubs(cfg, cur, d, added, report):
         return cur, d
     copy_project(cfg, nxt)
     d2 = drc_summary(cfg, nxt, added)
+    if d2 is None or compare_returns(cfg, cur, d, nxt, d2) > 0:
+        log('stubs: keeping the previous board after DRC and return-path checks')
+        return cur, d
     log('stubs: %d removed (%d into a pour), %d ends to a pad centre, %d short pieces, %d joints merged; %d kept: %s' % (
         n['stubs'], sum(1 for x in r['stubs'] if x['why'] == 'pour'), n['snapped'], n['short'], n['merged'], n['kept'], short(d2)))
     for x in r['kept']:
@@ -769,7 +821,7 @@ def cleanup(cfg, cur, d, added, report, tries=5, prefix='routed_clean'):
         d2 = drc_summary(cfg, nxt, added)
         hard = lambda v: sum(n for k, n in v.items() if k not in DANGLING)
         if d2 is None or d2['unconnected_real'] > bd['unconnected_real'] or d2['unconnected'] > bd['unconnected'] or \
-                hard(d2['violations']) > hard(bd['violations']):
+                hard(d2['violations']) > hard(bd['violations']) or compare_returns(cfg, best, bd, nxt, d2) > 0:
             log('cleanup: round %d made the board worse (%s), keeping %s' % (i, short(d2) if d2 else 'DRC failed', os.path.basename(best)))
             break
         a = json.load(open(rp)); removed += a['removed']; dups += a['duplicates']
@@ -820,6 +872,56 @@ def islands_worse(d, d2):
         bool(set(d2['unconnected_nets']) - set(d['unconnected_nets']))
 
 
+def trim_pours(cfg, cur, d, added, report):
+    """Remove redundant router tracks only if the refilled zone still provides
+    their full copper and KiCad reports no regression on any net."""
+    from . import boardedit as E
+    from .drc import drc, STRICT
+    from .stubs import covered_tracks
+    nxt = os.path.join(cfg['out'], 'routed_pours.kicad_pcb')
+    try:
+        # Straightening may rewrite pre-existing unlocked tracks. Never trim
+        # a net that arrived with its own routing.
+        with open(cfg['board_json']) as f:
+            src = json.load(f)
+        eligible = {z['net'] for z in src.get('zones', []) if z.get('net')}
+        eligible.difference_update(t['net'] for layer in src['shapes'].values() for t in layer if t.get('k') == 'seg')
+        if not eligible:
+            return cur, d
+        facts = E.layout_facts(cur, cfg)
+        mine = ours(added)
+        eligible.difference_update(E._length_nets(cur, cfg, facts))
+        tracks = covered_tracks(facts, (t for t in facts['tracks'] if t['net'] in eligible and mine(t)))
+        if not tracks:
+            return cur, d
+        E.check_paths(cur, nxt)
+        copy_project(cfg, nxt)
+        E._run('straighten_apply', {'board': cur, 'out': nxt, 'remove': [t['id'] for t in tracks], 'add': []}, cfg)
+        if len(covered_tracks(E.layout_facts(nxt, cfg), tracks)) != len(tracks):
+            log('keeping tracks whose pour changed during refill')
+            return cur, d
+        before, after = (drc(path, cfg['project'], kcli(cfg), force=STRICT) for path in (cur, nxt))
+        if before is None or after is None:
+            log('keeping tracks because strict DRC was unavailable')
+            return cur, d
+        u0, v0, _, _ = E._drc_counts(before)
+        u1, v1, _, _ = E._drc_counts(after)
+        if u1 - u0 or v1 - v0:
+            log('keeping tracks because DRC got worse after refill')
+            return cur, d
+        d2 = drc_summary(cfg, nxt, added)
+        if d2 is None or islands_worse(d, d2) or compare_returns(cfg, cur, d, nxt, d2) > 0:
+            return cur, d
+    except (E.EditError, OSError, subprocess.SubprocessError) as exc:
+        log('keeping tracks because pour verification failed: %s' % exc)
+        return cur, d
+    length = sum(math.dist(t['a'], t['b']) for t in tracks)
+    report['rounds'].append({'board': nxt, 'drc': d2, 'dangling': [], 'cleanup': True})
+    report.setdefault('tidy', {})['covered_mm'] = round(length, 2)
+    log('removed %d tracks (%.1f mm) fully covered by their refilled pours' % (len(tracks), length))
+    return nxt, d2
+
+
 def straighten_step(cfg, cur, d, added, report):
     """finish.straighten: fewer, straighter tracks on the cleaned-up board (straighten.py). The router's own locked
     copper (bus stages) is straightened too, the user's locked tracks are not; KiCad's DRC puts back every net that
@@ -836,11 +938,11 @@ def straighten_step(cfg, cur, d, added, report):
         log('straighten: nothing to straighten')
         return cur, d
     copy_project(cfg, nxt)
-    added += r['added']
-    d2 = drc_summary(cfg, nxt, added)
-    if d2 is None or islands_worse(d, d2):
+    d2 = drc_summary(cfg, nxt, added + r['added'])
+    if d2 is None or islands_worse(d, d2) or compare_returns(cfg, cur, d, nxt, d2) > 0:
         log('straighten: the board got worse (%s), keeping %s' % (short(d2) if d2 else 'DRC failed', os.path.basename(cur)))
         return cur, d
+    added += r['added']
     b, f = r['before'], r['after']
     log('after straighten: %d nets, segments %d -> %d, length %.0f -> %.0f mm, %d corners chamfered (%d nets put back by DRC): %s' % (
         r['nets_changed'], b['segments'], f['segments'], b['length_mm'], f['length_mm'], r['chamfered'], len(r['kept_back']), short(d2)))
@@ -962,6 +1064,19 @@ def fix_courtyards(cfg, base):
 
 
 def run(cfg, a):
+    # Spawn starts workers on demand. Shutdown also runs for early returns and SystemExit.
+    limit = min(a.jobs, 61) if os.name == 'nt' else a.jobs
+    with ProcessPoolExecutor(max_workers=max(1, limit), mp_context=mp.get_context('spawn')) as pool:
+        token = _WORKERS.set(pool)
+        _SCEN.clear()
+        try:
+            return _run(cfg, a)
+        finally:
+            _WORKERS.reset(token)
+            _SCEN.clear()
+
+
+def _run(cfg, a):
     from .config import compile_config, check_config, implicit_local
     from .native import backend
     log('search kernels: %s' % backend())
@@ -1099,7 +1214,7 @@ def run(cfg, a):
             # nets that route alone now are routed now, not left to lose the next round's negotiation again.
             # The round and its plain pass are one unit: the board before the round had its plain pass too.
             nxt, d2 = plain_pass(cfg, a, nxt, d2, added, report, tag='%d_' % k); plained = nxt
-        if not round_better(d2, d):
+        if not round_better(d2, d, cfg, cur, nxt):
             # never worse: the board before this round stays the result
             log('no progress in %s (with its plain pass: %s), keeping %s and stopping the finish rounds' % (
                 st['name'], short(d2) if d2 else 'DRC failed', os.path.basename(cur)))
@@ -1131,6 +1246,9 @@ def run(cfg, a):
             checkpoint('cleanup', rounds)
     if tidy and step != 'straighten' and d is not None and cfg.get('finish', {}).get('straighten', True) is not False:
         cur, d = straighten_step(cfg, cur, d, added, report)
+        stubs = cfg.get('finish', {}).get('stubs', True)
+        if stubs is not False and (not isinstance(stubs, dict) or stubs.get('pour', True)):
+            cur, d = trim_pours(cfg, cur, d, added, report)
         if rounds:
             checkpoint('straighten', rounds)
     if report.get('tidy', {}).get('before'):
@@ -1149,7 +1267,8 @@ def run(cfg, a):
     strict = None
     if gcfg is not False and (gcfg or {}).get('strict', True) and d is not None:
         strict = kdrc(final, cfg.get('project'), kcli(cfg), force=STRICT)      # the checks the project ignores, on
-    report['gate'] = gate(d, cfg, strict, ignored(cfg.get('project') or ''))
+    from .drc import LAST_ERROR
+    report['gate'] = gate(d, cfg, strict, ignored(cfg.get('project') or ''), strict_error=LAST_ERROR)
     if report['gate']:
         g = report['gate']
         log('DRC gate %s%s%s' % ('passed' if g['passed'] else 'FAILED: ' + '; '.join(g['failures']),
@@ -1308,7 +1427,7 @@ def report_md(rep):
         L += ['- ' + x for x in g['failures']]
         if g['open'] and g['passed']:
             L.append('Left open (fails the gate with drc_gate.unconnected): ' + '; '.join(g['open']))
-        if g.get('ignored'):
+        if g.get('ignored') and 'strict' in g:
             L.append('The project turns these KiCad checks off: %s. The gate ran them anyway (strict profile): %s.' % (
                 ', '.join(g['ignored']), ', '.join('%s %d' % (k, g.get('strict', {}).get(k, 0)) for k in g['ignored']
                                                    if k in STRICT_NAMES) or 'none of them in the strict profile'))

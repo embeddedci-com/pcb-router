@@ -99,6 +99,24 @@ def _polydist_grid(xs, ys, P):
     return out
 
 
+@njit(cache=True)
+def _add_margin(first, owner, second, d, n, clearance, cap):
+    # min(d - max(query, obstacle)) = min(min(d) - query, min(d - obstacle)).
+    # F handles the first term. Keep the second term for stricter classes only,
+    # with a runner-up from a different net so the owner can ignore itself.
+    for j in range(d.shape[0]):
+        for i in range(d.shape[1]):
+            v = d[j, i] - min(clearance, cap[j, i])
+            if owner[j, i] == n:
+                first[j, i] = min(first[j, i], v)
+            elif v < first[j, i]:
+                second[j, i] = first[j, i]
+                first[j, i] = v
+                owner[j, i] = n
+            elif v < second[j, i]:
+                second[j, i] = v
+
+
 class Model:
     def __init__(self, board, rules, layers, window, grid=0.05, via=(0.35, 0.2), zone_obstacles=(), margin=0.01,
                  skip=None):
@@ -114,6 +132,7 @@ class Model:
         self.ys = self.Y0 + self.FG * np.arange(self.NYF)
         self.nets = ['<none>']; self.nid = {'<none>': 0}
         self.F = {}
+        self.margins = {}
         for L in self.layers + [OTHER]:
             self.F[L] = [np.full((self.NYF, self.NXF), BIG, np.float32), np.zeros((self.NYF, self.NXF), np.int32),
                          np.full((self.NYF, self.NXF), BIG, np.float32), np.zeros((self.NYF, self.NXF), np.int32)]
@@ -288,6 +307,13 @@ class Model:
             kc = np.clip(self.NKC[j0:j1, i0:i1], np.float32(cmin), np.float32(ca))
             d += (np.float32(infl) - np.maximum(np.float32(0.0), np.float32(self.R.hole_clearance) - kc)).astype(np.float32)
         D1, N1, D2, N2 = (a[j0:j1, i0:i1] for a in F)
+        clearance = self.R.clearance(self.nets[n])
+        if clearance > self.R.min_clearance and self.nets[n] != '__keepout__':
+            key = L if L in self.F else OTHER
+            if key not in self.margins:
+                self.margins[key] = (np.full_like(F[0], BIG), np.zeros_like(F[1]), np.full_like(F[0], BIG))
+            sl = (slice(j0, j1), slice(i0, i1))
+            _add_margin(*(a[sl] for a in self.margins[key]), d, n, np.float32(clearance), self.NKC[sl])
         same = N1 == n
         D1[same] = np.minimum(D1[same], d[same])
         nb = (~same) & (d < D1)
@@ -311,6 +337,14 @@ class Model:
         D[nb] = d[nb]; N[nb] = n
 
     # ---- free space ---------------------------------------------------
+    def apply_margin(self, ok, L, n, w, sl, via=False):
+        if L in self.margins:
+            first, owner, second = (a[sl] for a in self.margins[L])
+            h = np.float32(w / 2) if via else np.minimum(np.float32(w / 2), self.NKH[sl])
+            # Allow for subtraction rounding at exact clearance.
+            ok &= np.where(owner == n, second, first) >= h + self.M - 1e-7
+        return ok
+
     def _free(self, L, net, w):
         if self.CL.shape[0] != len(self.nets):
             self._cl()
@@ -321,8 +355,9 @@ class Model:
             self._cl()
         D1, N1, D2, N2 = self.F[L]
         f4 = np.float32  # the fields and CL are float32 and numpy keeps python scalars weak: compute in float32 too
-        return _free_grid(D1, N1, D2, N2, self.CL, self.id(net), f4(self.R.clearance(net)), f4(w / 2),
-                          f4(self.M), self.edge, f4(eneed), self.NKH, self.NKC)
+        ok = _free_grid(D1, N1, D2, N2, self.CL, self.id(net), f4(self.R.clearance(net)), f4(w / 2),
+                        f4(self.M), self.edge, f4(eneed), self.NKH, self.NKC)
+        return self.apply_margin(ok, L, self.id(net), w, Ellipsis)
 
     def free(self, L, net, w):
         """fine-grid mask: a track of width w on net may have its centreline here"""
@@ -362,6 +397,7 @@ class Model:
             D1, N1, D2, N2 = self.F[L]
             fv = _free_grid(D1, N1, D2, N2, self.CL, self.id(net), f4(self.R.clearance(net)), f4(self.via_dia / 2),
                             f4(self.M), self.edge, f4(-np.inf), self._NKH_none, self.NKC)
+            self.apply_margin(fv, L, self.id(net), self.via_dia, Ellipsis, via=True)
             ok &= fv & self._hole_free(L, net, (slice(None), slice(None)))
         return ok & (self.HO >= self.via_drill / 2 + self.R.hole_to_hole + self.M)
 
@@ -400,7 +436,8 @@ class Model:
         c = np.minimum(c, kc)
         need1 = h + np.maximum(c, np.minimum(self.CL[N1], kc)) + self.M
         need2 = h + np.maximum(c, np.minimum(self.CL[N2], kc)) + self.M
-        return np.where(N1 == n, D2 >= need2, (D1 >= need1) & ((N2 == n) | (D2 >= need2)))
+        ok = np.where(N1 == n, D2 >= need2, (D1 >= need1) & ((N2 == n) | (D2 >= need2)))
+        return self.apply_margin(ok, L, n, w, sl, via)
 
     def add_route(self, net, segs, vias, dia=None, drill=None):
         """commit copper: segs [(L, (x,y), (x,y), w)], vias [(x,y)] (through)"""

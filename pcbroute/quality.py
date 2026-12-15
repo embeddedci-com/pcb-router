@@ -691,7 +691,7 @@ def _pair_extras(facts, C, p, n, tp, tn, loose, name, rec, out):
 
 # --- the DRC gate after routing -------------------------------------------------------------------------------------
 
-def gate(d, cfg=None, strict=None, ignored=()):
+def gate(d, cfg=None, strict=None, ignored=(), strict_error=None):
     """the routed board's KiCad DRC against the gate (route.json "drc_gate"): {'passed', 'failures': [text],
     'open': [text], 'strict': {type: n}, 'ignored': [check], 'exit_code'}.
     d: drc_summary with added (ours vs pre-existing). strict: drc() of the same board with drc.STRICT forced on (the
@@ -708,6 +708,8 @@ def gate(d, cfg=None, strict=None, ignored=()):
     if d is None:
         return {'passed': False, 'failures': ['KiCad DRC did not run'], 'open': [], 'exit_code': G['exit_code']}
     fails, opn = [], []
+    if G['strict'] and not strict:
+        fails.append('Strict KiCad DRC failed: ' + (strict_error or 'no report'))
     ours = d.get('ours', d.get('violations', {}))
     for k in G['fail_on']:
         if ours.get(k) and not (strict and k in G['fail_any']):

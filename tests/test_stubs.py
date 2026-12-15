@@ -97,3 +97,50 @@ def test_a_net_routed_to_a_length_keeps_its_ends_and_pieces():
     assert not [m for m in r['merged'] if m['net'] == '/FLASH_D1']
     assert 'leftover' in r['remove']                         # the dead stub still goes
     assert {'d1-b', 'd1-c'}.isdisjoint(r['remove'])
+
+
+def test_covered_tracks_require_whole_width_and_keep_via_links():
+    z = zone('GND', 'F.Cu', 0, 0, 10, 10)
+    z['fill'][0].append(rect(4, 4, 6, 6)[0])
+    f = facts(zones=[z])
+    f['vias'] = [via('GND', 1, 1)]
+    tracks = [seg('GND', (1, 1), (9, 1), id='inside'),
+              seg('GND', (1, 1), (1.15, 1), id='centering'),
+              seg('GND', (1, 5), (9, 5), id='hole'),
+              seg('GND', (1, 3.95), (9, 3.95), id='edge'),
+              seg('GND', (1, 1), (9, 1), layer='B.Cu', id='back'),
+              seg('AGND', (1, 1), (9, 1), id='other'),
+              dict(seg('GND', (1, 2), (9, 2)), arc=True)]
+    assert stubs.covered_tracks(f, tracks) == tracks[:1]
+
+
+def test_trim_requires_refill_and_strict_drc(tmp_path, monkeypatch):
+    from pcbroute import __main__ as main, boardedit, drc
+    import json
+    cur = str(tmp_path / 'current.kicad_pcb')
+    src = tmp_path / 'board.json'
+    cfg = {'out': str(tmp_path), 'project': 'test', 'board_json': str(src)}
+    t = seg('GND', (1, 1), (9, 1))
+    z = zone('GND', 'F.Cu', 0, 0, 10, 10)
+    f = facts(zones=[z])
+    f['tracks'] = [t]
+    d = dict(unconnected=0, unconnected_nets=[], violations={})
+    report = {'rounds': []}
+    monkeypatch.setattr(main, 'copy_project', lambda *a: None)
+    monkeypatch.setattr(main, 'kcli', lambda *a: 'cli')
+    monkeypatch.setattr(main, 'drc_summary', lambda *a: d)
+    monkeypatch.setattr(boardedit, 'check_paths', lambda *a: None)
+    monkeypatch.setattr(boardedit, '_run', lambda *a: None)
+    monkeypatch.setattr(boardedit, '_length_nets', lambda *a: {})
+    monkeypatch.setattr(boardedit, 'layout_facts', lambda path, cfg: f if path == cur else facts())
+    src.write_text(json.dumps({'zones': [z], 'shapes': {'F.Cu': []}}))
+    trim = lambda: main.trim_pours(cfg, cur, d, [t], report)[0]
+    assert trim() == cur
+    monkeypatch.setattr(boardedit, 'layout_facts', lambda *a: f)
+    monkeypatch.setattr(drc, 'drc', lambda *a, **kw: None)
+    assert trim() == cur
+    monkeypatch.setattr(drc, 'drc', lambda *a, **kw: {'unconnected': [], 'items': []})
+    src.write_text(json.dumps({'zones': [z], 'shapes': {'F.Cu': [dict(t, k='seg')]}}))
+    assert trim() == cur
+    src.write_text(json.dumps({'zones': [z], 'shapes': {'F.Cu': []}}))
+    assert trim() != cur and report['tidy']['covered_mm'] == 8
