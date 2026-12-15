@@ -173,18 +173,17 @@ def original(case):
     pcb = os.path.join(d, os.path.basename(_expand(src["local"]) if "local" in src else src["path"]))
     pro = os.path.splitext(pcb)[0] + '.kicad_pro'
     if re.match(r'\s*\(kicad_pcb\s+\(version\s+[1-9]\)', open(pcb, encoding='utf-8').read(200)):
-        return legacy(pcb, pro if os.path.exists(pro) else None)
+        return legacy(pcb, pro if os.path.exists(pro) else None, os.path.join(WORK, case['name'], 'legacy'))
     return pcb, (pro if os.path.exists(pro) else None)
 
 
 NUMERIC_NET = re.compile(r'\((net \d+|add_net) (-?\d+(?:\.\d+)?)\)')
 
 
-def legacy(pcb, pro):
-    """a KiCad 4/5 board (format version < 6) as KiCad 10 loads it, in <cache>/legacy/: net names that are plain
+def legacy(pcb, pro, d):
+    """a KiCad 4/5 board (format version < 6) as KiCad 10 loads it, in <work>/<case>/legacy/: net names that are plain
     numbers quoted (KiCad 10 refuses them), and, without a .kicad_pro, one made from the board's own net classes
     (KiCad 4/5 kept them in the board). The fetched files stay as they are, so their sha256 still holds."""
-    d = os.path.join(os.path.dirname(pcb), 'legacy')
     os.makedirs(d, exist_ok=True)
     out = os.path.join(d, os.path.basename(pcb))
     text = open(pcb, encoding='utf-8').read()
