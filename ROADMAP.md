@@ -18,9 +18,6 @@ The main gap today: on a dense board with two BGAs a run ends with a dozen or tw
 - **A container image** for long runs on another machine (KiCad 10 and pcb-router).
 - **A second via size** for BGA escapes (the model has one via size per board), and fab presets per
   board house.
-- **Grid against the exact check.** The clearance fields keep the two nearest nets per grid point, so a
-  third net with a larger clearance can be missed and the route is dropped afterwards
-  (`tests/test_consistency.py` has the known case as an expected failure).
 
 ## Power distribution
 

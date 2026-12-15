@@ -241,3 +241,12 @@ def test_strict_failure_markdown_does_not_claim_ignored_checks_ran():
                   rounds=[dict(board='out', drc=clean, dangling=[])])
     text = main.report_md(report)
     assert 'tool stopped' in text and 'ran them anyway' not in text
+
+
+def test_fanout_limit_inherited_by_finish():
+    cfg = {'layers': ['F.Cu', 'B.Cu'], 'planes': {'max_pads_per_via': 1, 'max_pads_per_via_gnd': 3}}
+    fo = main.finish_stage(cfg)['fanout']
+    assert fo['max_pads_per_via'] == 1 and fo['max_pads_per_via_gnd'] == 3
+    cfg['finish'] = {'fanout': {'nets': ['^GND$'], 'max_pads_per_via_gnd': 2}}
+    fo = main.finish_stage(cfg)['fanout']
+    assert fo == {'nets': ['^GND$'], 'max_pads_per_via': 1, 'max_pads_per_via_gnd': 2}

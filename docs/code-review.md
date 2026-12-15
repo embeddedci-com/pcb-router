@@ -45,7 +45,7 @@ This run took 37.8 seconds less (10.8%). All 704 segment, arc and via records ma
 
 The new A* cost applies to matched electrical classes. It checks local coverage on a common physical plane or a nearby through via on a net shared by both planes. A nearby GND via cannot clear a GND-to-power change. A four-layer routing test exercises a detour toward a compatible stitch. Other tests cover missing copper at the stitch, a shared plane, the distance boundary, disabled costs, pair matching, consecutive layer changes on one barrel and native/Numba parity.
 
-The model uses zone outlines and fixed copper on a grid. It cannot establish actual fill connectivity or model transfer through capacitors. Pair offsets, subsequent legalization and cleanup can change the final geometry. Inspect `electrical.json` and run layout reference checks against refilled copper before accepting a route. The router still ranks completed passes by legality and crosstalk, so a return-path warning alone does not force another pass.
+The search uses zone outlines and fixed copper on a grid. It cannot model transfer through capacitors. Pair offsets, subsequent legalization and cleanup can change the final geometry. Inspect `electrical.json` and run layout reference checks against refilled copper before accepting a route. The follow-up now retries broken return paths alongside crosstalk violations. The final checks use refilled copper to compare tied finish rounds and protect the result during cleanup. See [electrical checks](../pcbroute/docs/electrical.md#layer-changes).
 
 ## Review scope
 

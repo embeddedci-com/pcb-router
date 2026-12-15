@@ -4,7 +4,7 @@ import numpy as np
 from .rules import Rules
 from .model import Model
 from .router import Router
-from .pins import Component, Escapes, SwapGroup, SlotBlocks, power_net
+from .pins import Component, Escapes, SwapGroup, SlotBlocks, power_net, pad_cap
 
 
 def log(*a):
@@ -859,7 +859,7 @@ class Ctx:
             if getattr(e, 'score', None) is not None:
                 # BGA: planned together below
                 batch.setdefault(ref, []).append((n, net)); e.wof = getattr(e, 'wof', {}); e.wof[n] = w
-                if fo.get('decap_share', True):
+                if fo.get('decap_share', True) and pad_cap(fo, net) is None:
                     # a pad of the same net on the other side right under the ball (a decap): a via in that
                     # pad serves both, instead of the two competing for spots
                     side = set(p['layers'])
@@ -937,6 +937,12 @@ class Ctx:
                         anchors[(q['x'], q['y'])] = [L for L in q['layers'] if L in self.layers]
             rw = fo.get('route_width', min(0.25, max(0.15, self.R.width(net))))
             self.r.set_net(net, rw, self.allowed_layers(net), fo.get('route_vias', True))
+            cap = pad_cap(fo, net)
+            if cap is not None:
+                # A single negotiated tree may attach every failed pad to one
+                # via even when the targets have enough capacity in total.
+                self.capped_fanout(net, ps, acc, fo, cap, rw)
+                continue
             maxlen = fo.get('max_fan_len', 1.5 * reach)
             G = self.m.G
             used = set(); usedp = set()
@@ -1075,10 +1081,80 @@ class Ctx:
             e.score = s0
         return k
 
+    def capped_fanout(self, net, pads, acc, fo, cap, width):
+        """Assign each remaining pad to a new plane via with spare capacity.
+        Commit its individual path so a later tree search can't change that assignment."""
+        r = self.r
+        count = {}
+        cap = min(cap, fo.get('max_pads_per_new_via', cap))
+        reach = fo.get('new_via_reach', 8.0)
+        for p in pads:
+            terms = [(L, p['x'], p['y']) for L in p['layers'] if L in r.netlay[net]]
+            if not terms:
+                continue
+            r.clear_cache()
+            available = [v for v, used in count.items() if used < cap and
+                         math.hypot(v[0] - p['x'], v[1] - p['y']) <= reach]
+            targets = [(L, x, y) for x, y in available for L in self.layers]
+            path = r.route_net(net, [targets, terms], 0.0) if targets else None
+            if not path:
+                # Search all legal new sites once, keeping the actual chosen
+                # path along with its via instead of guessing by proximity.
+                via, path = self.plane_site(net, p, terms, acc, reach, capped=True)
+                if via is None:
+                    log('  fanout: no spare plane via for %s.%s' % (p['ref'], p['n']))
+                    continue
+                self.m.add_route(net, [], [via])
+                self.out_vias.setdefault(net, []).append(list(via))
+            else:
+                x, y = self.m.cxy(path[0][1] + r.cj0, path[0][2] + r.ci0)
+                via = min(available, key=lambda v: math.hypot(x - v[0], y - v[1]))
+            count[via] = count.get(via, 0) + 1
+            segs = [(L, a, b, width) for L, a, b in r.path_segments(path)]
+            extra = [self.m.cxy(j + r.cj0, i + r.ci0) for j, i in r.via_cells(path)]
+            self.m.add_route(net, segs, extra)
+            self.out_vias.setdefault(net, []).extend(map(list, extra))
+            self.out_stubs.extend(dict(net=net, layer=L, a=b, b=a, w=w) for L, a, b, w in segs)
+        r.clear_cache()
+
+    def plane_site(self, net, p, t, acc, R, capped=False):
+        G = self.m.G
+        # every legal spot within R (cheap checks), then one search from all of them to the pad: the
+        # first spot the search connects is the cheapest one the pad can reach
+        spots = []; r = 0.8; seen = set()
+        if capped:
+            # A small power island can fit several vias between balls but no
+            # point on the usual 0.8 mm search ring. Try the local grid first.
+            j, i = self.m.cij(p['x'], p['y'])
+            radius = int(min(R, r) / G)
+            for dj in range(-radius, radius + 1):
+                for di in range(-radius, radius + 1):
+                    x, y = self.m.cxy(j + dj, i + di)
+                    if 0.4 <= math.hypot(x - p['x'], y - p['y']) <= min(R, r) and acc(x, y) and self.m.via_ok(x, y, net):
+                        spots.append((x, y))
+        while r <= R:
+            n = max(8, int(2 * math.pi * r / 0.4))
+            for k in range(n):
+                a = 2 * math.pi * k / n
+                x = round((p['x'] + r * math.cos(a)) / G) * G; y = round((p['y'] + r * math.sin(a)) / G) * G
+                if (round(x / G), round(y / G)) in seen:
+                    continue
+                seen.add((round(x / G), round(y / G)))
+                if acc(x, y) and self.m.via_ok(x, y, net):
+                    spots.append((x, y))
+            r += 0.6
+        found = c = None
+        if spots:
+            c = self.r.route_net(net, [[(L, x, y) for (x, y) in spots for L in self.layers], t], 0.0)
+            if c is not None:
+                x0, y0 = self.m.cxy(c[0][1] + self.r.cj0, c[0][2] + self.r.ci0)
+                found = min(spots, key=lambda v: math.hypot(v[0] - x0, v[1] - y0))
+        return found, c
+
     def new_plane_vias(self, net, ps, acc, fo):
         """new vias inside the net's plane for pads that cannot reach one: for each pad, the nearest free spot
         (rings of growing radius) the pad can route to alone. A via made for one pad serves the pads near it."""
-        R = fo.get('new_via_reach', 8.0); G = self.m.G
+        R = fo.get('new_via_reach', 8.0)
         made = []; use = {}
         cl = fo.get('cluster', 1.5)
         cap = fo.get('max_pads_per_new_via', 4 if re.search('GND|VSS', net) else 3)
@@ -1091,26 +1167,7 @@ class Ctx:
             if near and self.r.route_net(net, [[(L, x, y) for (x, y) in near for L in self.layers], t], 0.0) is not None:
                 v = min(near, key=lambda v: math.hypot(v[0] - p['x'], v[1] - p['y'])); use[v] += 1
                 continue
-            # every legal spot within R (cheap checks), then one search from all of them to the pad: the
-            # first spot the search connects is the cheapest one the pad can reach
-            spots = []; r = 0.8; seen = set()
-            while r <= R:
-                n = max(8, int(2 * math.pi * r / 0.4))
-                for k in range(n):
-                    a = 2 * math.pi * k / n
-                    x = round((p['x'] + r * math.cos(a)) / G) * G; y = round((p['y'] + r * math.sin(a)) / G) * G
-                    if (round(x / G), round(y / G)) in seen:
-                        continue
-                    seen.add((round(x / G), round(y / G)))
-                    if acc(x, y) and self.m.via_ok(x, y, net):
-                        spots.append((x, y))
-                r += 0.6
-            found = None
-            if spots:
-                c = self.r.route_net(net, [[(L, x, y) for (x, y) in spots for L in self.layers], t], 0.0)
-                if c is not None:
-                    x0, y0 = self.m.cxy(c[0][1] + self.r.cj0, c[0][2] + self.r.ci0)
-                    found = min(spots, key=lambda v: math.hypot(v[0] - x0, v[1] - y0))
+            found, _ = self.plane_site(net, p, t, acc, R)
             if found:
                 use[found] = 1
                 self.m.add_route(net, [], [found])
@@ -1595,6 +1652,8 @@ def run_scenario(cfg, stage, prev, init, seed, logp=None):
     if best['score'] > 0 and stage.get('repair', True):
         repair(ctx, stage, lg)
     res = result(ctx, init, seed, lg)
+    if ctx.em is not None:
+        _, res['electrical_score'] = ctx.em.after_pass(ctx.r, best['it'], rank_only=True)
     if stage.get('feasibility', True):
         res['later_fail'] = later_feasibility(ctx, cfg, stage, res, lg)
     lg('%s: done score %s failed %d conflicts %d len %.0f vias %d %.0fs' % (tag, best['score'], len(res['failed']), res['conflicts'],
@@ -1868,6 +1927,7 @@ def result(ctx, init, seed, lg=None):
 
 
 def score(res):
-    # failed nets, then the later stages' nets this result walls in, then overlaps, vias, length
+    # failed nets, then the later stages' nets this result walls in, then overlaps, electrical score, vias, length
     # (power_left: power pads still off their plane, counted by the hotspot phase; 0 when not counted)
-    return (len(res['failed']) + res.get('power_left', 0), len(res.get('later_fail', [])), res['conflicts'], round(res['nvias'] / 4), res['length'])
+    return (len(res['failed']) + res.get('power_left', 0), len(res.get('later_fail', [])), res['conflicts'],
+            res.get('electrical_score', 0), round(res['nvias'] / 4), res['length'])

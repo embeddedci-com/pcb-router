@@ -338,8 +338,9 @@ class Router:
             sl = (slice(fj0, fj0 + fh), slice(fi0, fi0 + fw))
             mv = object.__new__(type(m)); mv.__dict__.update(m.__dict__)
             mv.F = {L: [a[sl] for a in arrs] for L, arrs in m.F.items()}
+            mv.margins = {L: [a[sl] for a in arrs] for L, arrs in m.margins.items()}
             mv.FZ = {L: [a[sl] for a in arrs] for L, arrs in m.FZ.items()}
-            for k in ('edge', 'novia', 'HO'):
+            for k in ('edge', 'novia', 'HO', 'NKH', 'NKC'):
                 setattr(mv, k, getattr(m, k)[sl])
             mv.NYF, mv.NXF = mv.edge.shape
             for k, v in mv.__dict__.items():      # any other per-point field would silently be the whole board
@@ -959,7 +960,10 @@ class Router:
 
     def segments(self, net):
         """path cells -> merged straight segments [(layer, (x,y), (x,y))]"""
-        out = []; p = self.paths[net]; cur = None
+        return self.path_segments(self.paths[net])
+
+    def path_segments(self, p):
+        out = []; cur = None
         for k in range(len(p)):
             L, j, i = p[k]; pt = self.m.cxy(j + self.cj0, i + self.ci0); L = self.layers[L]
             if k and (self.layers[p[k - 1][0]] != L or max(abs(p[k - 1][1] - j), abs(p[k - 1][2] - i)) > 1):

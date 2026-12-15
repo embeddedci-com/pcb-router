@@ -25,7 +25,7 @@ to check the formulas (see [Accuracy](#accuracy)).
 | width per layer | `z0`: the width that gives that impedance over each layer's reference planes (microstrip on the outer layers, solder mask included; offset stripline inside). `current_a`: at least the IPC-2152 width for that current at `dt_c` rise. An `impedance` rule with explicit widths still wins |
 | crosstalk cost | a net pays per cell for the crosstalk it would pick up (as a victim of every routed net, at their rise time, against its own `xtalk` budget) and cause (as an aggressor of every net with a budget, at its own rise time). A victim's whole budget is worth `detour_mm` (10 mm) of detour |
 | fixed copper | the copper that stays in the stage (the board's own tracks, earlier stages) counts too: a routed net pays for running next to a fixed aggressor or victim, and a victim over budget next to fixed copper is routed again. To move existing tracks, see `rip_existing` in config.md |
-| rip-up | after each pass, the victims over budget and their worst aggressors are routed again with a higher weight (`escalate`), the way PathFinder treats overlaps. A pass with fewer overlaps always wins; among legal passes, the one with less crosstalk over budget. The stage stops once it is legal and the electrical score has not improved for `patience` passes |
+| rip-up | After each pass, nets with return-path breaks, victims over budget and their worst aggressors are routed again with increased weights (`escalate`). The router ranks passes by legality first, then by electrical score. The stage stops once it is legal and the electrical score has not improved for `patience` passes |
 | return path | a cell over a gap or split in the reference plane costs `gap_cost`, and every cell costs `loop_weight` per mm of height over its plane (loop area, a stand-in for radiation). Both scale with the net's edge rate (1 at 1 ns) and its class's `return` weight |
 | layer changes | A* adds `transition_cost` (default 12) times the same edge and class weight when a signal via has no modeled return path. Set it to 0 to disable only this cost. |
 | report | report.md "Electrical" and `electrical.json`: per net its impedance per layer, worst crosstalk and the aggressor, DC resistance, return-path breaks, loop area and the current check |
@@ -48,7 +48,19 @@ stage, including earlier routes. It skips this cost when it detects no planes. D
 pairs use the higher return weight after edge scaling at the centre line. Check the final
 geometry of each member separately in `electrical.json`. Each via break includes the
 reference nets and distance to a compatible stitch, or `null` if none was found.
-Use the layout reference checks on refilled copper to inspect plane splits and voids.
+The router compares passes and stage scenarios using fixed weights, even as retry costs
+increase. Each via break adds `transition_cost` and each millimetre of unsupported track
+adds `gap_cost`, both scaled by the class and edge rate. These penalties add to the
+crosstalk score. A zero weight still allows a warning in the report.
+
+When two finish rounds tie on connectivity and DRC, the lower return score wins.
+Cleanup, stub removal and straightening also reject a worse return score. These checks
+and `em-check` use KiCad's refilled zones. The JSON report records `reference_source`
+and `return_score`. A stitching via must reach the same local copper island on each
+reference layer as the signal via. To distinguish a normal clearance hole from a slot,
+the check samples a ring around the signal via at its radius plus `track_clearance`
+and one to two grid cells. It ignores the hole only when a single connected pour
+covers the ring. Different clearance rules can leave warnings worth inspecting.
 
 ## Classes
 
@@ -135,8 +147,9 @@ by half. The grid evaluation of a routed board adds up to 10 % on top (tests/tes
 ## Limits
 
 - Same-layer coupling only: a broadside neighbor on the next layer with no plane between them is not counted.
-- Zone outlines, not KiCad's fill: thermal gaps, antipads and islands removed by the fill are not modelled;
-  other nets' tracks on a plane layer are.
+- Search estimates coverage from zone outlines and fixed tracks. The post-route check samples refilled
+  copper on a 0.05 mm grid. Gaps and connections narrower than a grid cell may be missed.
+  It checks local continuity only and does not simulate return current or capacitor-assisted transfers.
 - Single-ended lines. Differential pairs keep their `impedance` rule widths and gaps.
 - Quasi-static TEM: no dispersion, losses or skin effect; FEXT and NEXT as for a matched line.
 - Width per layer from the nominal planes: over a gap the impedance differs and the report says so.

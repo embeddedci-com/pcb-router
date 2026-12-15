@@ -1320,6 +1320,9 @@
        },
        "description": "regexes of the plane nets (default: ground, +rails, VCC/VDD)"
       },
+      "max_pads_per_via": {"type": "integer", "minimum": 1},
+      "max_pads_per_via_gnd": {"type": "integer", "minimum": 1},
+      "max_pads_per_new_via": {"type": "integer", "minimum": 1},
       "stub_width": {
        "type": "number"
       },

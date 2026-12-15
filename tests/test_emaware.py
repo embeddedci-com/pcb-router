@@ -265,3 +265,79 @@ def test_final_board_return_via_needs_both_planes():
     assert breaks()[0]['kind'] == 'via'
     b['zones'].clear()
     assert not breaks()
+
+
+def test_return_only_reroute_and_scenario_selection(tmp_path):
+    from pcbroute.stage import score
+    b = board()
+    pro = tmp_path / 'b.kicad_pro'
+    pro.write_text(json.dumps({'net_settings': {'classes': [{'name': 'Default'}]}}))
+    layers = ['F.Cu', 'B.Cu']
+    win = (0, 0, W, H)
+    r = Router(Model(b, Rules(pro), layers, win, 0.1), win, layers)
+    r.set_net('CLK', 0.15, layers, True)
+    s = EA.settings({'electrical': {'classes': [{'nets': '^CLK$'}]}})
+    loop = EA.Loop(r, b, STACK, s, EA.Classes(s), is_power, ['CLK'])
+    r.paths['CLK'] = [(0, 50, 99), (0, 50, 100), (1, 50, 100), (1, 50, 101)]
+    assert loop.after_pass(r, 0) == ({'CLK'}, 12)
+    assert loop.transition_cost('CLK', r.full)[1] == 18
+    assert loop.after_pass(r, 1, rank_only=True) == ({'CLK'}, 12)
+    assert loop.stats['passes'] == 1
+    s['transition_cost'] = 0
+    assert loop.after_pass(r, 1) == (set(), 0)
+    base = dict(failed=[], conflicts=0, nvias=0, length=10, electrical_score=12)
+    assert score(dict(base, electrical_score=0, length=12, nvias=5)) < score(base)
+    assert score(base) < score(dict(base, electrical_score=0, conflicts=1))
+
+
+def test_filled_slot_separates_stitch_from_signal():
+    b = board(tracks=[('CLK', 'F.Cu', (2, 5), (10, 5), 0.15),
+                      ('CLK', 'B.Cu', (10, 5), (18, 5), 0.15)])
+    b['zones'][1]['net'] = 'GND'
+    s = EA.settings({'electrical': {'classes': [{'nets': '^CLK$'}]}})
+    for layer in LAYERS:
+        for net, x in [('CLK', 10), ('GND', 10.9)]:
+            b['shapes'][layer].append(dict(k='circ', ref='via', net=net, x=x, y=5, r=0.175))
+    assert EA.check_board(b, STACK, s)['return_score'] == 0
+    b['filled_zones'] = [dict(b['zones'][0], pts=board(slot=(10.55, 0, 10.7, H))['zones'][0]['pts']), b['zones'][1]]
+    assert EA.check_board(b, STACK, s)['return_score'] == 12
+    b['filled_zones'] = [dict(b['zones'][0], holes=[[[3, 4], [6, 4], [6, 6], [3, 6]]]), b['zones'][1]]
+    assert EA.check_board(b, STACK, s)['nets']['CLK']['unreferenced_mm'] == pytest.approx(3, abs=0.1)
+    b['filled_zones'] = []
+    assert EA.check_board(b, STACK, s)['return_score'] > 12
+
+
+def test_finish_tie_uses_refill(monkeypatch):
+    from pcbroute import __main__ as main, boardedit
+    cfg = {'electrical': {'classes': [{'nets': '^CLK$'}]}}
+    a = dict(unconnected_real=1, violations={})
+    b = dict(a)
+    monkeypatch.setattr(boardedit, 'em_check', lambda path, cfg: {'return_score': 12 if path == 'bad' else 0})
+    assert main.round_better(b, a, cfg, 'bad', 'good')
+    assert not main.round_better(a, b, cfg, 'good', 'bad')
+    assert not main.round_better(dict(b, unconnected_real=2), a, cfg, 'bad', 'good')
+
+
+def test_kicad_refilled_via_antipad(tmp_path):
+    import subprocess
+    from pathlib import Path
+    from pcbroute import boardedit, kicad
+    py = kicad.python()
+    if not py or subprocess.run([py, '-c', 'import pcbnew'], capture_output=True).returncode:
+        pytest.skip('KiCad Python required')
+    cfg = {'electrical': {'classes': [{'nets': '^CLK$'}]}}
+    spec = dict(layers=4, outline=FULL, edge=[0, 0, W, H], footprints=[],
+                vias=[dict(net='GND', x=2, y=2), dict(net='CLK', x=10, y=5)],
+                zones=[dict(net='GND', layer=L, pts=FULL) for L in LAYERS[1:3]],
+                tracks=[dict(net='CLK', layer='F.Cu', a=[2, 5], b=[10, 5]),
+                        dict(net='CLK', layer='B.Cu', a=[10, 5], b=[18, 5])])
+    for near in [False, True]:
+        if near:
+            spec['vias'].append(dict(net='GND', x=10, y=5.85))
+        src = tmp_path / 'spec.json'
+        dst = tmp_path / 'b.kicad_pcb'
+        src.write_text(json.dumps(spec))
+        subprocess.run([py, Path(__file__).parents[1] / 'bench/kicad_build.py', src, dst], check=True)
+        result = boardedit.em_check(str(dst), cfg)
+        assert result['reference_source'] == 'refilled'
+        assert result['return_score'] == (0 if near else 12), result['nets']

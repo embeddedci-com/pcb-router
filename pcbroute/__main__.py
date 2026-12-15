@@ -477,6 +477,10 @@ def finish_stage(cfg):
     for k, v in f.items():
         if k not in ('rounds', 'power_nets', 'plain_pass', 'plain_pairs', 'plain_rips', 'plain_islands', 'cleanup', 'nets'):
             st[k] = v
+    planes = cfg.get('planes')
+    if isinstance(planes, dict) and st.get('fanout'):
+        caps = {k: v for k, v in planes.items() if k in ('max_pads_per_via', 'max_pads_per_via_gnd', 'max_pads_per_new_via')}
+        st['fanout'] = {**caps, **st['fanout']}
     return st
 
 
@@ -712,7 +716,23 @@ def plain_trial(cfg, a, cur, d, added, report, net, name, fan, pair=None, width=
 DANGLING = ('track_dangling', 'via_dangling')
 
 
-def round_better(d2, d):
+def compare_returns(cfg, cur, d, nxt, d2):
+    """Break DRC ties using refilled boards. Avoid an extra KiCad run for every
+    rejected plain-pass attempt. Cache a score only on its own DRC summary."""
+    if not cfg.get('electrical') or not d or not d2:
+        return 0
+    from .boardedit import em_check
+    try:
+        for path, summary in ((cur, d), (nxt, d2)):
+            if 'return_score' not in summary:
+                summary['return_score'] = em_check(path, cfg)['return_score']
+    except Exception as exc:
+        log('return-path comparison unavailable, keeping the previous board: %s' % exc)
+        return 1
+    return d2['return_score'] - d['return_score']
+
+
+def round_better(d2, d, cfg=None, cur=None, nxt=None):
     """a finish round (with its plain pass) is kept when it leaves fewer real unconnected items (zone-to-zone ones
     count: drc.counts), or as many and fewer unconnected items in all or, those equal too, fewer violations"""
     if d2 is None:
@@ -720,7 +740,9 @@ def round_better(d2, d):
     if d is None:
         return True
     k = lambda v: (v['unconnected_real'], v.get('unconnected', v['unconnected_real']), sum(v['violations'].values()))
-    return k(d2) < k(d)
+    if k(d2) != k(d):
+        return k(d2) < k(d)
+    return compare_returns(cfg or {}, cur, d, nxt, d2) < 0
 
 
 def dangling_ids(r):
@@ -761,6 +783,9 @@ def tidy_stubs(cfg, cur, d, added, report):
         return cur, d
     copy_project(cfg, nxt)
     d2 = drc_summary(cfg, nxt, added)
+    if d2 is None or compare_returns(cfg, cur, d, nxt, d2) > 0:
+        log('stubs: keeping the previous board after DRC and return-path checks')
+        return cur, d
     log('stubs: %d removed (%d into a pour), %d ends to a pad centre, %d short pieces, %d joints merged; %d kept: %s' % (
         n['stubs'], sum(1 for x in r['stubs'] if x['why'] == 'pour'), n['snapped'], n['short'], n['merged'], n['kept'], short(d2)))
     for x in r['kept']:
@@ -796,7 +821,7 @@ def cleanup(cfg, cur, d, added, report, tries=5, prefix='routed_clean'):
         d2 = drc_summary(cfg, nxt, added)
         hard = lambda v: sum(n for k, n in v.items() if k not in DANGLING)
         if d2 is None or d2['unconnected_real'] > bd['unconnected_real'] or d2['unconnected'] > bd['unconnected'] or \
-                hard(d2['violations']) > hard(bd['violations']):
+                hard(d2['violations']) > hard(bd['violations']) or compare_returns(cfg, best, bd, nxt, d2) > 0:
             log('cleanup: round %d made the board worse (%s), keeping %s' % (i, short(d2) if d2 else 'DRC failed', os.path.basename(best)))
             break
         a = json.load(open(rp)); removed += a['removed']; dups += a['duplicates']
@@ -863,11 +888,11 @@ def straighten_step(cfg, cur, d, added, report):
         log('straighten: nothing to straighten')
         return cur, d
     copy_project(cfg, nxt)
-    added += r['added']
-    d2 = drc_summary(cfg, nxt, added)
-    if d2 is None or islands_worse(d, d2):
+    d2 = drc_summary(cfg, nxt, added + r['added'])
+    if d2 is None or islands_worse(d, d2) or compare_returns(cfg, cur, d, nxt, d2) > 0:
         log('straighten: the board got worse (%s), keeping %s' % (short(d2) if d2 else 'DRC failed', os.path.basename(cur)))
         return cur, d
+    added += r['added']
     b, f = r['before'], r['after']
     log('after straighten: %d nets, segments %d -> %d, length %.0f -> %.0f mm, %d corners chamfered (%d nets put back by DRC): %s' % (
         r['nets_changed'], b['segments'], f['segments'], b['length_mm'], f['length_mm'], r['chamfered'], len(r['kept_back']), short(d2)))
@@ -1139,7 +1164,7 @@ def _run(cfg, a):
             # nets that route alone now are routed now, not left to lose the next round's negotiation again.
             # The round and its plain pass are one unit: the board before the round had its plain pass too.
             nxt, d2 = plain_pass(cfg, a, nxt, d2, added, report, tag='%d_' % k); plained = nxt
-        if not round_better(d2, d):
+        if not round_better(d2, d, cfg, cur, nxt):
             # never worse: the board before this round stays the result
             log('no progress in %s (with its plain pass: %s), keeping %s and stopping the finish rounds' % (
                 st['name'], short(d2) if d2 else 'DRC failed', os.path.basename(cur)))

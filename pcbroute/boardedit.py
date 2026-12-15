@@ -166,7 +166,7 @@ def em_check(board, cfg=None, nets=None):
     if not os.path.exists(board):
         raise EditError('board not found: %s' % board)
     s = emaware.settings(cfg) or emaware.settings({'electrical': {'classes': []}})
-    b = _extract(board, cfg)
+    b = _extract(board, cfg, filled=True)
     configure((cfg or {}).get('power_nets'), b, (cfg or {}).get('signal_nets') or [])
     rules = None
     pro = os.path.splitext(board)[0] + '.kicad_pro'
@@ -389,15 +389,18 @@ def fill_zones(board, out=None, cfg=None):
 
 # --- straighten ------------------------------------------------------------------------------------------------------
 
-def _extract(board, cfg=None):
+def _extract(board, cfg=None, filled=False):
     py = _kicad_python(cfg)
-    td = tempfile.mkdtemp(prefix='pcbroute-st-')
-    bj = os.path.join(td, 'board.json')
-    r = subprocess.run([py, os.path.join(HERE, 'extract.py'), board, bj], capture_output=True, text=True, timeout=900)
-    if not os.path.exists(bj):
-        raise EditError('reading %s failed: %s' % (board, (r.stderr or '').strip()[-400:]))
-    b = json.load(open(bj))
-    os.remove(bj); os.rmdir(td)
+    with tempfile.TemporaryDirectory(prefix='pcbroute-st-') as td:
+        bj = os.path.join(td, 'board.json')
+        cmd = [py, os.path.join(HERE, 'extract.py'), board, bj]
+        if filled:
+            cmd.append('--filled')
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        if r.returncode or not os.path.exists(bj):
+            raise EditError('reading %s failed: %s' % (board, (r.stderr or '').strip()[-400:]))
+        with open(bj) as f:
+            b = json.load(f)
     return b
 
 

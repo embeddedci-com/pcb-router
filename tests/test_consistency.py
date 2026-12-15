@@ -77,9 +77,7 @@ def near_bga(m):
 
 
 @pytest.mark.parametrize('neck', [False, True])
-@pytest.mark.parametrize('net', ['SIGX', pytest.param('CLKX', marks=pytest.mark.xfail(strict=False, reason=(
-    'ROADMAP (grid against the exact check): the fields keep the two nearest nets per point; a third net with a larger clearance '
-    '(an RF via behind a pad) is not seen'))), 'RFX', '+3V3'])
+@pytest.mark.parametrize('net', ['SIGX', 'CLKX', 'RFX', '+3V3'])
 def test_grid_tracks_pass_the_exact_check(tmp_path, neck, net):
     cfg, b = board_with_obstacles(tmp_path)
     regions = [{'ref': 'U1', 'box': REGION, 'w': 0.1, 'c': 0.1}] if neck else []
@@ -629,3 +627,24 @@ def test_wire_of_stops_at_locked_copper_an_escape_via_and_power_nets():
             s['net'] = 'GND'
     it = [{'k': 'seg', 'layer': 'F.Cu', 'a': [2, 0], 'b': [4, 0], 'net': 'GND'}]
     assert wire_of(b, it) == it
+
+
+def test_stricter_third_net_reaches_all_masks(tmp_path):
+    """Two closer default-class obstacles leave space. The RF net behind them doesn't."""
+    from pcbroute.freemask import FreeMasks
+    from pcbroute.viamask import via_free_coarse
+    cfg, b = board_with_obstacles(tmp_path)
+    b['shapes'] = {L: [] for L in b['layers']}
+    R, m, _ = model_and_checker(cfg, b, [])
+    fm = FreeMasks(m)
+    L = 'F.Cu'
+    j, i = m.fi(5, 5)
+    for n, distance in [('A', .365), ('B', .366), ('RFA', .37)]:
+        m.add_shape(L, dict(k='circ', r=.1, net=n, ref='pad', x=5.1 + distance, y=5))
+        expected = n != 'RFA'
+        assert m.free(L, 'SIGX', VIA[0])[j, i] == expected
+        assert m.free_pts(L, 'SIGX', VIA[0], [j], [i])[0] == expected
+        assert fm.free(L, 'SIGX', VIA[0], 0, m.NYF, 0, m.NXF)[j, i] == expected
+        assert m.via_ok(5, 5, 'SIGX') == expected
+        assert m.via_free('SIGX')[j, i] == expected
+        assert via_free_coarse(m, 'SIGX', j, 1, i, 1)[0, 0] == expected
