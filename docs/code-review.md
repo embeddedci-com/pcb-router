@@ -39,7 +39,24 @@ The quick regression used `dual-analog-in`, KiCad 10.0.8, Python 3.13.5, native 
 | Vias | 72 | 72 |
 | Track length | 734.2 mm | 734.2 mm |
 
-This run took 37.8 seconds less (10.8%). All 704 segment, arc and via records matched after removing UUIDs and sorting. The repository's stored baseline still flags track length in both runs (677.3 mm baseline). Neither the baseline nor its tolerances changed.
+This run took 37.8 seconds less (10.8%). All 704 segment, arc and via records matched after removing UUIDs and sorting. Both runs exceeded the stored length threshold before the pour cleanup below.
+
+### Release comparison
+
+The four boards with stored baselines were rerouted from tag `v0.1.2` and with the 0.1.3 router using their respective native extensions, KiCad 10.0.8 and four workers. VESC4 ran on Linux with a writable copy of the legacy input. The other three comparisons ran on macOS. Opens, error counts by type, warnings and via counts matched between versions.
+
+| Board | Opens | Errors | Warnings | Vias | Length in mm, 0.1.2 → 0.1.3 | Seconds, 0.1.2 → 0.1.3 |
+|---|---:|---:|---:|---:|---:|---:|
+| CatSniffer | 20 | 68 | 106 | 192 | 1386.5 → 1377.3 | 4412.0 → 2419.9 |
+| dual-analog-in | 4 | 91 | 11 | 72 | 734.2 → 678.1 | 385.0 → 496.5 |
+| RP2040-min | 53 | 11 | 20 | 27 | 220.7 → 220.7 | 1637.4 → 1128.1 |
+| VESC4 | 58 | 9 | 408 | 130 | 1735.2 → 1649.8 | 4651.6 → 4602.5 |
+
+The comparisons above passed the harness tolerances against 0.1.2. Timings vary with machine load. The first RP2040-min candidate run took 2582.1 s, exceeding the runtime tolerance during concurrent work. The table uses the isolated repeat with identical routing metrics. The quick case was slower in this comparison.
+
+The unchanged [historical baseline](../regress/cases/baseline.json) passes for dual-analog-in after verified pour cleanup. CatSniffer still exceeds its open, error and length limits, RP2040-min its error and length limits, and VESC4 its error limit. These failures reproduce on 0.1.2. Investigate the starved thermal connections before updating any baseline.
+
+ESP32-PoE has no stored baseline. On the build server, replaying the final pour cleanup and KiCad measurement on the candidate route reduced length from 1754.1 to 1738.0 mm with 65 opens, 26 errors and 224 vias. All five routes still need manual work. These benchmark configurations leave the optional return-path cost off.
 
 ## Return-path verification
 
@@ -49,4 +66,4 @@ The search uses zone outlines and fixed copper on a grid. It cannot model transf
 
 ## Review scope
 
-Repository-wide static checks covered tracked Python sources, with focused inspection of search and routing stages, Rust parity, geometry, KiCad extraction and edits, layout and DRC checks, net classification, pin handling, project sync, MCP job control and release packaging. Verification included the repository tests, the release consistency script and extraction of a generated four-layer KiCad board. This was a risk-based review. The timing covers the quick tier only. The new penalty has no hardware or field-solver validation.
+Repository-wide static checks covered tracked Python sources, with focused inspection of search and routing stages, Rust parity, geometry, KiCad extraction and edits, layout and DRC checks, net classification, pin handling, project sync, MCP job control and release packaging. Verification included the repository tests, the release consistency script and extraction of a generated four-layer KiCad board. This was a risk-based review. The new penalty has no hardware or field-solver validation.
