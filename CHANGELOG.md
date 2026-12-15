@@ -4,8 +4,15 @@ pcb-router follows [semantic versioning](https://semver.org) from 1.0. Until the
 `route.json` keys and defaults may change between releases; `pcb-router check` names keys it no longer
 knows, and a config written for a newer format (`"version"`) is refused with a message.
 
-## Unreleased
+## 0.1.3
 
+- Clearance masks now account for stricter net classes even behind two nearer obstacles. This
+  applies to tracks, vias, narrow regions and cached search windows.
+- Plane fanout keeps the configured pad limit when it moves shared vias and routes fallback
+  connections. Ground inherits an explicit limit unless `max_pads_per_via_gnd` overrides it.
+- With electrical classes enabled, the router retries return-path breaks and includes them in
+  pass and scenario selection. Finish rounds use KiCad's refilled copper to break DRC ties.
+  Cleanup and straightening check the return path before accepting changes.
 - A requested strict DRC now fails when KiCad returns no usable report. Project sync stops before
   edits if baseline ERC fails and reports a failed final ERC.
 - Board-wide and stage layer limits now intersect. Board extraction checks fresh output before
@@ -13,7 +20,6 @@ knows, and a config written for a newer format (`"version"`) is refused with a m
 - Board edits reject links to the input file. MCP cancellation checks run ownership and waits for exit.
 - Routing reuses workers between stages and geometry between retries on an unchanged board.
   Repair skips duplicate orders and keeps the usage of fixed routes in place.
-
 - With `electrical` classes, A* now penalizes layer changes without a shared reference plane or a
   compatible stitching via. `transition_cost` defaults to 12 before edge and class weighting.
   `em-check` also checks the reference net and plane coverage, so an unrelated nearby power via
